@@ -1,0 +1,56 @@
+name: Build & Publish LG webOS IPK
+
+on:
+  push:
+    tags:
+      - 'webos-v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. webos-v1.0.0)'
+        required: true
+        default: 'webos-v1.0.0'
+
+permissions:
+  contents: write
+
+jobs:
+  build-webos:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: webos/package-lock.json
+
+      - name: Install dependencies
+        working-directory: webos
+        run: npm ci
+
+      - name: Build and package IPK
+        working-directory: webos
+        run: npm run package
+
+      - name: Generate Homebrew Channel manifest and repo index
+        working-directory: webos
+        env:
+          RELEASE_TAG: ${{ github.event.inputs.tag || github.ref_name }}
+        run: node scripts/update-homebrew-repo.mjs --tag "$RELEASE_TAG"
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event.inputs.tag || github.ref_name }}
+          name: OwnTV for LG webOS (${{ github.event.inputs.tag || github.ref_name }})
+          generate_release_notes: true
+          files: |
+            webos/out/*.ipk
+            homebrew-repo/apps.json
+            homebrew-repo/repo.json
+            homebrew-repo/tv.own.owntv.manifest.json
+            homebrew-repo/icon.png
