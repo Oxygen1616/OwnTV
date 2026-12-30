@@ -186,23 +186,12 @@
       btn.textContent = 'Sending...';
       try {
         var cipher = 'OWNTV1:' + xorEncryptToBase64(JSON.stringify(payload), key);
-        var pubUrl = 'https://ntfy.sh/' + encodeURIComponent(topic) + '/publish?message=' + encodeURIComponent(cipher);
-        // Publish via no-referrer image GET so browsers omit the github.io Origin header
-        await new Promise(function (resolve) {
-          var img = new Image();
-          img.referrerPolicy = 'no-referrer';
-          img.onload = resolve;
-          img.onerror = resolve;
-          img.src = pubUrl;
-          setTimeout(resolve, 1500);
+        var res = await fetch('https://ppng.io/' + encodeURIComponent(topic), {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain' },
+          body: cipher
         });
-        // Verify delivery on the topic (GET /json allows CORS *)
-        await new Promise(function (r) { setTimeout(r, 600); });
-        var check = await fetch('https://ntfy.sh/' + encodeURIComponent(topic) + '/json?poll=1&since=2m', { cache: 'no-store' });
-        var body = check.ok ? await check.text() : '';
-        if (body.indexOf('OWNTV1:') === -1) {
-          throw new Error('Relay did not confirm delivery. Try again.');
-        }
+        if (!res.ok) throw new Error('HTTP ' + res.status);
         showStatus('✓ Sent to your LG TV! OwnTV is importing your playlist now.', false);
       } catch (e) {
         showStatus('Failed to send: ' + e.message, true);

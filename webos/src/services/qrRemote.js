@@ -45,46 +45,39 @@ export async function createQrPairingSession() {
 
 export function startQrPolling(session, onPayload) {
   let stopped = false;
-  let timer = null;
+  let controller = null;
 
-  const poll = async () => {
-    if (stopped) return;
-    try {
-      const res = await fetch(`https://ntfy.sh/${encodeURIComponent(session.topic)}/json?poll=1&since=10m`, {
-        cache: 'no-store'
-      });
-      if (res.ok) {
-        const text = await res.text();
-        const lines = text.split('\n').filter(Boolean);
-        for (const line of lines) {
-          try {
-            const ev = JSON.parse(line);
-            const msg = ev.message || '';
-            if (msg.startsWith('OWNTV1:')) {
-              const jsonStr = xorDecryptFromBase64(msg.slice(7), session.key);
-              const data = JSON.parse(jsonStr);
-              if (String(data.pin) === String(session.pin)) {
-                stopped = true;
-                onPayload(data);
-                return;
-              }
+  const listen = async () => {
+    while (!stopped) {
+      try {
+        controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        const res = await fetch(`https://ppng.io/${encodeURIComponent(session.topic)}`, {
+          cache: 'no-store',
+          signal: controller ? controller.signal : undefined
+        });
+        if (stopped) return;
+        if (res.ok) {
+          const msg = (await res.text()).trim();
+          if (msg.startsWith('OWNTV1:')) {
+            const jsonStr = xorDecryptFromBase64(msg.slice(7), session.key);
+            const data = JSON.parse(jsonStr);
+            if (String(data.pin) === String(session.pin)) {
+              stopped = true;
+              onPayload(data);
+              return;
             }
-          } catch {
-            // ignore non-matching messages
           }
         }
+      } catch {
+        if (stopped) return;
+        await new Promise((r) => setTimeout(r, 1500));
       }
-    } catch {
-      // ignore transient network errors
-    }
-    if (!stopped) {
-      timer = setTimeout(poll, 2000);
     }
   };
 
-  timer = setTimeout(poll, 1800);
+  listen();
   return () => {
     stopped = true;
-    clearTimeout(timer);
+    try { controller?.abort(); } catch {}
   };
 }
