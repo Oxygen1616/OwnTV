@@ -7,18 +7,18 @@
       "manifestUrl": "https://raw.githubusercontent.com/Oxygen1616/OwnTV/main/homebrew-repo/tv.own.owntv.manifest.json",
       "manifest": {
         "id": "tv.own.owntv",
-        "version": "1.2.0",
+        "version": "1.3.0",
         "type": "web",
         "title": "OwnTV",
         "appDescription": "Your own IPTV player for LG webOS — bring your own M3U playlists, Xtream Codes accounts, and XMLTV EPG.",
         "iconUri": "https://raw.githubusercontent.com/Oxygen1616/OwnTV/main/homebrew-repo/icon.png",
         "sourceUrl": "https://github.com/Oxygen1616/OwnTV",
         "rootRequired": false,
-        "ipkUrl": "https://github.com/Oxygen1616/OwnTV/releases/download/webos-v1.2.0/tv.own.owntv_1.2.0_all.ipk",
+        "ipkUrl": "https://github.com/Oxygen1616/OwnTV/releases/download/webos-v1.3.0/tv.own.owntv_1.3.0_all.ipk",
         "ipkHash": {
-          "sha256": "7855c6f6db82b7306cad8c25419cbfdba2d478505457d7c01660928cf1d54737"
+          "sha256": "4d55041dd147e95501cc9361e7c955c39dc6cb89a9a586a166fa527ea923c152"
         },
-        "ipkSize": 421154
+        "ipkSize": 427226
       },
       "pool": "main",
       "shortDescription": "Modern IPTV player for LG webOS (M3U, Xtream Codes & XMLTV EPG)"

@@ -9,6 +9,7 @@ import {
   buildDemoCatalog
 } from './services/parsers.js';
 import { fetchSportsMatches, SPORTS_LEAGUES } from './services/sports.js';
+import { SETTINGS_ROWS } from './services/settingsSchema.js';
 import { VideoEngineController } from './services/player.js';
 import {
   LG_KEYS,
@@ -106,6 +107,7 @@ export class OwnTVApp {
     this.moreSection = 'settings'; // 'settings' | 'favorites' | 'history' | 'backup' | 'errors' | 'about'
     this.settingsPage = null; // null = 3x4 grid, or tile id ('sources', 'profile', 'appearance', ...)
     this.settingsSearch = '';
+    this.focusedSettingKey = null;
     this.selectedPlaylistId = null;
     this.showAddSourceForm = false;
 
@@ -228,6 +230,23 @@ export class OwnTVApp {
   applyTheme() {
     document.body.setAttribute('data-theme', this.settings.theme || 'light');
     document.body.setAttribute('data-accent', this.settings.accent || 'olive');
+    const scale = Number(this.settings.uiScale) || 100;
+    document.documentElement.style.fontSize = `${Math.round(19 * (scale / 100))}px`;
+  }
+
+  togglePinQuick(key) {
+    const pinned = Array.isArray(this.settings.pinnedQuick) ? [...this.settings.pinnedQuick] : [];
+    const idx = pinned.indexOf(key);
+    if (idx >= 0) {
+      pinned.splice(idx, 1);
+      this.showToast('Unpinned from Quick settings');
+    } else {
+      pinned.push(key);
+      this.showToast('Pinned to Quick settings');
+    }
+    this.settings.pinnedQuick = pinned;
+    storage.saveSettings(this.settings);
+    this.render();
   }
 
   showToast(msg, ms = 3200) {
@@ -373,6 +392,9 @@ export class OwnTVApp {
   }
 
   setRoute(nextRoute) {
+    if (nextRoute === 'live' && this.settings.liveStartsIn === 'guide') {
+      nextRoute = 'epg';
+    }
     if (this.route !== nextRoute) {
       this.previewEngine.destroy();
     }
@@ -474,9 +496,10 @@ export class OwnTVApp {
       };
       this.playerEngine.onError = (msg) => this.showToast(`Stream error: ${msg}`, 4000);
 
-      const savedSec = item.kind !== 'live' ? (this.resumeMap[item.id]?.time || 0) : 0;
+      const savedSec = item.kind !== 'live' && this.settings.resumeEnabled !== false ? (this.resumeMap[item.id]?.time || 0) : 0;
+      const eng = item.kind === 'live' ? this.settings.engine : (this.settings.vodEngine || 'auto');
       this.playerEngine.load(item.url, {
-        preferredEngine: this.settings.engine,
+        preferredEngine: eng,
         startTime: savedSec,
         muted: false,
         fallbackUrl: item.fallbackTsUrl || ''
@@ -631,9 +654,12 @@ export class OwnTVApp {
         return;
       }
 
-      if (code >= 48 && code <= 57) { e.preventDefault(); this.handleNumberKey(String(code - 48)); return; }
-      if (code === LG_KEYS.CH_UP || code === LG_KEYS.PAGE_UP) { e.preventDefault(); this.zapChannel(-1); return; }
-      if (code === LG_KEYS.CH_DOWN || code === LG_KEYS.PAGE_DOWN) { e.preventDefault(); this.zapChannel(1); return; }
+      if (code >= 48 && code <= 57) {
+        if (this.settings.numberKeysTune !== false) { e.preventDefault(); this.handleNumberKey(String(code - 48)); }
+        return;
+      }
+      if (code === LG_KEYS.CH_UP || code === LG_KEYS.PAGE_UP) { e.preventDefault(); this.zapChannel(this.settings.swapChKeys ? 1 : -1); return; }
+      if (code === LG_KEYS.CH_DOWN || code === LG_KEYS.PAGE_DOWN) { e.preventDefault(); this.zapChannel(this.settings.swapChKeys ? -1 : 1); return; }
 
       // Color keys
       if (code === LG_KEYS.RED) { e.preventDefault(); this.setRoute('live'); return; }
@@ -656,8 +682,18 @@ export class OwnTVApp {
           if (this.playerState.item?.kind === 'live') {
             if (code === LG_KEYS.LEFT) { e.preventDefault(); this.playerState.drawer = 'channels'; this.render(); this.focusDefault(); return; }
             if (code === LG_KEYS.RIGHT) { e.preventDefault(); this.playerState.drawer = 'recent'; this.render(); this.focusDefault(); return; }
-            if (code === LG_KEYS.UP) { e.preventDefault(); this.zapChannel(-1); return; }
-            if (code === LG_KEYS.DOWN) { e.preventDefault(); this.zapChannel(1); return; }
+            if (code === LG_KEYS.UP) {
+              e.preventDefault();
+              if (this.settings.playerUpDown === 'controls') { this.bumpHudAutoHide(); this.focusDefault(); }
+              else if (this.settings.playerUpDown !== 'off') this.zapChannel(this.settings.swapChKeys ? 1 : -1);
+              return;
+            }
+            if (code === LG_KEYS.DOWN) {
+              e.preventDefault();
+              if (this.settings.playerUpDown === 'controls') { this.bumpHudAutoHide(); this.focusDefault(); }
+              else if (this.settings.playerUpDown !== 'off') this.zapChannel(this.settings.swapChKeys ? -1 : 1);
+              return;
+            }
           } else if (video && Number.isFinite(video.duration)) {
             if (code === LG_KEYS.LEFT) { e.preventDefault(); video.currentTime = Math.max(0, video.currentTime - step); this.bumpHudAutoHide(); return; }
             if (code === LG_KEYS.RIGHT) { e.preventDefault(); video.currentTime = Math.min(video.duration, video.currentTime + step); this.bumpHudAutoHide(); return; }
@@ -731,6 +767,47 @@ export class OwnTVApp {
         this.updateCinematicHero(s);
       }
     }
+    const settingKey = el.getAttribute('data-setting-row');
+    if (settingKey && settingKey !== this.focusedSettingKey) {
+      this.focusedSettingKey = settingKey;
+      this.updateSettingsHelpPanel(settingKey);
+    }
+  }
+
+  updateSettingsHelpPanel(key) {
+    const panel = document.getElementById('settings-help-panel');
+    const row = SETTINGS_ROWS.find((r) => r.key === key);
+    if (!panel || !row) return;
+    const pinned = (this.settings.pinnedQuick || []).includes(row.key);
+    const val = row.getValue(this);
+    const choicesHtml = row.type === 'choice' && Array.isArray(row.options) ? `
+      <hr style="border:0;border-top:1px solid var(--border-subtle);margin:14px 0;" />
+      <div style="font-size:12px;font-weight:800;letter-spacing:0.1em;color:var(--text-muted);margin-bottom:8px;">CHOICES</div>
+      ${row.options.map((opt) => {
+        const lbl = row.labels?.[opt] || String(opt);
+        const cur = String(this.settings[row.key] ?? '') === String(opt);
+        const rec = String(row.recommended ?? '') === String(opt);
+        return `<div style="display:flex;align-items:center;gap:10px;padding:4px 0;font-size:16px;color:${cur ? 'var(--text-primary)' : 'var(--text-secondary)'};font-weight:${cur ? '700' : '500'};">
+          <span style="color:${cur ? 'var(--accent-bright)' : 'var(--text-muted)'};">${cur ? '◉' : '○'}</span>
+          <span>${esc(lbl)}</span>
+          ${rec ? '<span class="badge fav">RECOMMENDED</span>' : ''}
+        </div>`;
+      }).join('')}
+    ` : row.type === 'switch' ? `
+      <hr style="border:0;border-top:1px solid var(--border-subtle);margin:14px 0;" />
+      <div style="font-size:12px;font-weight:800;letter-spacing:0.1em;color:var(--text-muted);margin-bottom:8px;">STATE</div>
+      <div style="font-size:16px;font-weight:700;color:var(--accent-bright);">${val ? '◉ On' : '○ Off'}</div>
+    ` : '';
+
+    panel.innerHTML = `
+      <div style="font-size:12px;font-weight:800;letter-spacing:0.12em;color:var(--text-muted);text-transform:uppercase;">${esc(row.title)}</div>
+      <p style="font-size:16px;color:var(--text-secondary);line-height:1.5;margin-top:6px;">${esc(row.help || row.desc)}</p>
+      ${choicesHtml}
+      <div style="margin-top:16px;font-size:14px;color:var(--text-muted);display:flex;gap:12px;flex-wrap:wrap;">
+        <span><span class="key-cap">OK</span>Change</span>
+        <span>${pinned ? '★ Pinned in Quick' : '☆ Click ★ to Pin'}</span>
+      </div>
+    `;
   }
 
   updateCinematicHero(item) {
@@ -935,7 +1012,7 @@ export class OwnTVApp {
         <aside class="nav-rail-wrap">
           <nav class="nav-rail" aria-label="OwnTV navigation">
             <div class="nav-brand"><img src="${this.settings.appIcon === 'olive' ? './icon.png' : './icon-sunflower.png'}" alt="OwnTV" /></div>
-            ${NAV_ITEMS.map((n) => `
+            ${NAV_ITEMS.filter((n) => n.id !== 'sports' || this.settings.showSportsTab !== false).map((n) => `
               <button class="nav-item ${this.route === n.id ? 'active' : ''}" data-focusable="true" data-nav="${n.id}" tabindex="0" aria-label="${n.label}">
                 <svg viewBox="0 0 24 24">${n.icon}</svg>
                 <span class="nav-tooltip">${n.label}</span>
@@ -1046,10 +1123,12 @@ export class OwnTVApp {
             <span class="trunc">${esc(this.getActiveSourceLabel())}</span>
             <span style="opacity:0.6;">▾</span>
           </button>
-          <div class="clock-box">
-            <div class="clock-time" id="topbar-clock-time">--:--</div>
-            <div class="clock-date" id="topbar-clock-date">---</div>
-          </div>
+          ${this.settings.showClock !== false ? `
+            <div class="clock-box">
+              <div class="clock-time" id="topbar-clock-time">--:--</div>
+              <div class="clock-date" id="topbar-clock-date">---</div>
+            </div>
+          ` : ''}
         </div>
       </header>
     `;
@@ -1114,7 +1193,7 @@ export class OwnTVApp {
         ` : ''}
       </div>
 
-      ${this.history.length ? `
+      ${this.history.length && this.settings.showKeepWatching !== false ? `
         <div class="rail-section">
           <div class="section-header"><h2 class="section-title">Keep watching</h2><span class="section-meta">${this.history.length}</span></div>
           <div class="card-row">
@@ -1139,7 +1218,7 @@ export class OwnTVApp {
         </div>
       ` : ''}
 
-      ${movieHistory.length ? `
+      ${movieHistory.length && this.settings.showKeepWatching !== false ? `
         <div class="rail-section">
           <div class="section-header"><h2 class="section-title">Continue watching movies</h2><span class="section-meta">${movieHistory.length}</span></div>
           <div class="card-row">
@@ -1577,20 +1656,34 @@ export class OwnTVApp {
     let rightHtml = '';
     if (this.moreSection === 'settings') {
       const q = this.settingsSearch.trim().toLowerCase();
-      const tiles = q ? SETTINGS_TILES.filter((t) => t.title.toLowerCase().includes(q) || t.sub.toLowerCase().includes(q)) : SETTINGS_TILES;
+      const matchingRows = q
+        ? SETTINGS_ROWS.filter((r) => r.title.toLowerCase().includes(q) || r.desc.toLowerCase().includes(q) || (r.help || '').toLowerCase().includes(q))
+        : [];
+      const countFor = (id) => {
+        if (id === 'quick') return (this.settings.pinnedQuick || []).length;
+        if (id === 'profile') return this.profiles.length;
+        if (id === 'sources') return this.sources.length + 2;
+        return SETTINGS_ROWS.filter((r) => r.group === id).length;
+      };
       rightHtml = `
         <div>
           <h1 style="font-size:34px;font-weight:800;margin-bottom:14px;">Settings</h1>
           <input class="tv-input" id="settings-search-input" placeholder="🔍 Search all settings" value="${esc(this.settingsSearch)}" />
-          <div class="settings-grid">
-            ${tiles.map((t, i) => `
-              <button class="settings-tile" data-focusable="true" ${i === 0 ? 'data-autofocus="true"' : ''} data-open-settings="${t.id}" tabindex="0">
-                <div class="settings-tile-top"><span style="font-size:20px;">${t.icon}</span><span>${t.count}</span></div>
-                <div class="settings-tile-title">${esc(t.title)}</div>
-                <div class="settings-tile-sub">${esc(t.sub)}</div>
-              </button>
-            `).join('')}
-          </div>
+          ${q ? `
+            <div style="margin-top:16px;">
+              ${matchingRows.map((r, i) => this.renderStageSettingRow(r, i === 0, true)).join('') || `<div class="empty-state"><h3>No settings matching "${esc(this.settingsSearch)}"</h3></div>`}
+            </div>
+          ` : `
+            <div class="settings-grid">
+              ${SETTINGS_TILES.map((t, i) => `
+                <button class="settings-tile" data-focusable="true" ${i === 0 ? 'data-autofocus="true"' : ''} data-open-settings="${t.id}" tabindex="0">
+                  <div class="settings-tile-top"><span style="font-size:20px;">${t.icon}</span><span>${countFor(t.id)}</span></div>
+                  <div class="settings-tile-title">${esc(t.title)}</div>
+                  <div class="settings-tile-sub">${esc(t.sub)}</div>
+                </button>
+              `).join('')}
+            </div>
+          `}
         </div>
       `;
     } else if (this.moreSection === 'favorites') {
@@ -1604,7 +1697,7 @@ export class OwnTVApp {
       rightHtml = `
         <div>
           <h1 style="font-size:32px;font-weight:800;margin-bottom:16px;">History (${this.history.length})</h1>
-          ${this.history.length ? `<div class="poster-grid" style="grid-template-columns:repeat(auto-fill,minmax(240px,1fr));">${this.history.map((item, idx) => `<button class="media-card" style="width:100%;" data-focusable="true" ${idx === 0 ? 'data-autofocus="true"' : ''} data-play-history="${idx}" tabindex="0"><div class="media-thumb ${item.kind === 'live' ? 'logo-mode' : ''}">${item.logo ? `<img src="${esc(item.logo)}" alt="" onerror="this.remove()" />` : `<span class="fallback-glyph">${esc((item.name || '?')[0])}</span>`}</div><div class="media-info"><div class="media-title">${esc(this.getDisplayName(item))}</div><div class="media-sub">${esc(item.group || item.kind)}</div></div></button>`).join('')}</div>` : '<div class="empty-state"><h3>No watch history yet</h3></div>'}
+          ${this.history.length && this.settings.showKeepWatching !== false ? `<div class="poster-grid" style="grid-template-columns:repeat(auto-fill,minmax(240px,1fr));">${this.history.map((item, idx) => `<button class="media-card" style="width:100%;" data-focusable="true" ${idx === 0 ? 'data-autofocus="true"' : ''} data-play-history="${idx}" tabindex="0"><div class="media-thumb ${item.kind === 'live' ? 'logo-mode' : ''}">${item.logo ? `<img src="${esc(item.logo)}" alt="" onerror="this.remove()" />` : `<span class="fallback-glyph">${esc((item.name || '?')[0])}</span>`}</div><div class="media-info"><div class="media-title">${esc(this.getDisplayName(item))}</div><div class="media-sub">${esc(item.group || item.kind)}</div></div></button>`).join('')}</div>` : '<div class="empty-state"><h3>No watch history yet</h3></div>'}
         </div>
       `;
     } else if (this.moreSection === 'backup') {
@@ -1628,7 +1721,7 @@ export class OwnTVApp {
         <div>
           <h1 style="font-size:32px;font-weight:800;margin-bottom:12px;">About OwnTV</h1>
           <p style="color:var(--text-secondary);line-height:1.7;font-size:17px;">
-            <strong>OwnTV for LG webOS</strong> · Version <code>1.2.0</code> · App ID <code>tv.own.owntv</code><br />
+            <strong>OwnTV for LG webOS</strong> · Version <code>1.3.0</code> · App ID <code>tv.own.owntv</code><br />
             Open-source IPTV player inspired by OwnTV Android TV (GPLv3).<br />
             User Agent: <code>${esc(navigator.userAgent)}</code>
           </p>
@@ -1656,10 +1749,39 @@ export class OwnTVApp {
           <button class="more-nav-btn ${this.moreSection === 'backup' ? 'active' : ''}" data-focusable="true" data-more-sec="backup" tabindex="0"><span>💾 Backup &amp; Restore</span></button>
           <div class="more-group-label">APP</div>
           <button class="more-nav-btn ${this.moreSection === 'errors' ? 'active' : ''}" data-focusable="true" data-more-sec="errors" tabindex="0"><span>⚠ Error log</span><span style="opacity:0.6;">${this.playerEngine.errorLogs.length}</span></button>
-          <button class="more-nav-btn ${this.moreSection === 'about' ? 'active' : ''}" data-focusable="true" data-more-sec="about" tabindex="0"><span>ⓘ About</span><span style="opacity:0.6;">1.2.0</span></button>
+          <button class="more-nav-btn ${this.moreSection === 'about' ? 'active' : ''}" data-focusable="true" data-more-sec="about" tabindex="0"><span>ⓘ About</span><span style="opacity:0.6;">1.3.0</span></button>
         </div>
 
         <div style="overflow-y:auto;padding-right:6px;">${rightHtml}</div>
+      </div>
+    `;
+  }
+
+  renderStageSettingRow(r, autofocus = false, showGroupPath = false) {
+    const pinned = (this.settings.pinnedQuick || []).includes(r.key);
+    const val = r.getValue(this);
+    const valHtml = r.type === 'switch'
+      ? `<span class="badge ${val ? 'fav' : ''}" style="font-size:14px;padding:5px 12px;">${val ? 'ON' : 'OFF'}</span>`
+      : `<span style="color:var(--accent-bright);font-weight:700;font-size:16px;">${esc(val)} ${r.type === 'choice' ? '▾' : ''}</span>`;
+    const groupLabel = showGroupPath ? (SETTINGS_TILES.find((t) => t.id === r.group)?.title || r.group) : '';
+
+    return `
+      <div style="display:flex;gap:8px;align-items:stretch;margin-bottom:10px;">
+        <button class="list-card-row" style="margin-bottom:0;flex:1;" data-focusable="true" ${autofocus ? 'data-autofocus="true"' : ''} data-setting-row="${esc(r.key)}" tabindex="0">
+          <div style="display:flex;align-items:center;gap:14px;min-width:0;">
+            <span style="font-size:21px;width:28px;text-align:center;flex-shrink:0;">${r.icon}</span>
+            <div style="min-width:0;">
+              ${groupLabel ? `<div style="font-size:12px;font-weight:700;color:var(--text-muted);text-transform:uppercase;">${esc(groupLabel)}</div>` : ''}
+              <div style="font-size:18px;font-weight:700;display:flex;align-items:center;gap:8px;">
+                <span>${esc(r.title)}</span>
+                ${pinned ? '<span style="width:7px;height:7px;border-radius:50%;background:var(--accent-bright);display:inline-block;"></span>' : ''}
+              </div>
+              <div style="font-size:14px;color:var(--text-secondary);">${esc(r.desc)}</div>
+            </div>
+          </div>
+          <div style="flex-shrink:0;margin-left:12px;">${valHtml}</div>
+        </button>
+        <button class="btn btn-sm" style="border-radius:14px;padding:0 14px;" data-focusable="true" data-pin-setting="${esc(r.key)}" tabindex="0" title="${pinned ? 'Unpin from Quick' : 'Pin to Quick'}">${pinned ? '★' : '☆'}</button>
       </div>
     `;
   }
@@ -1769,64 +1891,25 @@ export class OwnTVApp {
       `;
     }
 
-    if (p === 'appearance') {
-      return `
-        <div class="detail-side-card" style="max-width:820px;">
-          <h3 style="font-size:22px;margin-bottom:8px;">Theme Mode</h3>
-          <div style="display:flex;gap:12px;margin-bottom:20px;">
-            <button class="btn ${this.settings.theme === 'light' ? 'btn-primary' : ''}" data-focusable="true" data-autofocus="true" data-set-theme="light" tabindex="0">☀ Light (Frosted Glass)</button>
-            <button class="btn ${this.settings.theme === 'dark' ? 'btn-primary' : ''}" data-focusable="true" data-set-theme="dark" tabindex="0">🌙 Dark</button>
-          </div>
+    // Dedicated Stage Settings page for Quick + Appearance + Layout + Content + Player + Picture + Sound + Live TV + Watching + App
+    const rows = p === 'quick'
+      ? SETTINGS_ROWS.filter((r) => (this.settings.pinnedQuick || []).includes(r.key))
+      : SETTINGS_ROWS.filter((r) => r.group === p);
+    const firstRow = rows.find((r) => r.key === this.focusedSettingKey) || rows[0] || null;
 
-          <h3 style="font-size:22px;margin-bottom:8px;">App Icon</h3>
-          <div style="display:flex;gap:12px;margin-bottom:20px;">
-            <button class="btn ${this.settings.appIcon !== 'olive' ? 'btn-primary' : ''}" data-focusable="true" data-set-icon="sunflower" tabindex="0">🌻 Sunflower</button>
-            <button class="btn ${this.settings.appIcon === 'olive' ? 'btn-primary' : ''}" data-focusable="true" data-set-icon="olive" tabindex="0">🫒 Olive</button>
-          </div>
-
-          <h3 style="font-size:22px;margin-bottom:8px;">Accent Color</h3>
-          <div style="display:flex;gap:12px;flex-wrap:wrap;">
-            ${ACCENTS.map((a) => `
-              <button class="btn ${this.settings.accent === a.id ? 'btn-primary' : ''}" data-focusable="true" data-set-accent="${a.id}" tabindex="0">
-                <span style="width:12px;height:12px;border-radius:50%;background:${a.color};display:inline-block;"></span>
-                ${esc(a.name)}
-              </button>
-            `).join('')}
-          </div>
-        </div>
-      `;
-    }
-
-    // Quick / Layout / Player / Picture / Live TV / Watching toggles
     return `
-      <div style="max-width:820px;">
-        <div class="setting-row">
-          <div><strong>Playback engine</strong><div style="font-size:14px;color:var(--text-secondary);">Auto uses LG webOS Starfish native pipeline for HLS/MP4 and mpegts.js for raw .ts</div></div>
-          <button class="btn btn-primary btn-sm" data-focusable="true" data-autofocus="true" data-action="cycle-engine" tabindex="0">${esc(this.settings.engine.toUpperCase())}</button>
+      <div class="master-detail">
+        <div>
+          ${rows.length
+            ? rows.map((r, i) => this.renderStageSettingRow(r, i === 0, p === 'quick')).join('')
+            : '<div class="empty-state"><h3>No pinned Quick settings</h3><p>Click ☆ next to any row in Settings to pin it here for instant access.</p></div>'}
         </div>
-        <div class="setting-row">
-          <div><strong>Aspect ratio</strong><div style="font-size:14px;color:var(--text-secondary);">Video scaling mode in fullscreen player</div></div>
-          <button class="btn btn-sm" data-focusable="true" data-action="cycle-aspect" tabindex="0">${esc(this.settings.aspectRatio.toUpperCase())}</button>
-        </div>
-        <div class="setting-row">
-          <div><strong>Live TV layout</strong><div style="font-size:14px;color:var(--text-secondary);">Sheet (OwnTV default 2-panel) or Separate (3-column with categories pinned)</div></div>
-          <button class="btn btn-sm" data-focusable="true" data-action="toggle-live-layout" tabindex="0">${this.settings.liveLayout === 'sheet' ? 'SHEET (2-PANEL)' : 'SEPARATE (3-COL)'}</button>
-        </div>
-        <div class="setting-row">
-          <div><strong>Live TV preview pane</strong><div style="font-size:14px;color:var(--text-secondary);">Play focused channel in the preview window before fullscreen</div></div>
-          <button class="btn btn-sm" data-focusable="true" data-action="toggle-preview" tabindex="0">${this.settings.livePreview ? 'ON' : 'OFF'}</button>
-        </div>
-        <div class="setting-row">
-          <div><strong>OK previews first</strong><div style="font-size:14px;color:var(--text-secondary);">First OK plays in preview; second OK promotes to fullscreen</div></div>
-          <button class="btn btn-sm" data-focusable="true" data-action="toggle-ok-preview" tabindex="0">${this.settings.okPreviewsFirst ? 'ON' : 'OFF'}</button>
-        </div>
-        <div class="setting-row">
-          <div><strong>Clean channel names</strong><div style="font-size:14px;color:var(--text-secondary);">Strip prefixes like UK| / [US] and suffixes like HD / 4K</div></div>
-          <button class="btn btn-sm" data-focusable="true" data-action="toggle-clean-names" tabindex="0">${this.settings.cleanChannelNames ? 'ON' : 'OFF'}</button>
-        </div>
-        <div class="setting-row">
-          <div><strong>Seek step (Movies &amp; Series)</strong><div style="font-size:14px;color:var(--text-secondary);">Seconds skipped on Left / Right / Rewind / Fast-Forward</div></div>
-          <button class="btn btn-sm" data-focusable="true" data-action="cycle-seek-step" tabindex="0">${esc(this.settings.seekStep)}s</button>
+        <div class="detail-side-card" id="settings-help-panel">
+          ${firstRow ? `
+            <div style="font-size:12px;font-weight:800;letter-spacing:0.12em;color:var(--text-muted);text-transform:uppercase;">${esc(firstRow.title)}</div>
+            <p style="font-size:16px;color:var(--text-secondary);line-height:1.5;margin-top:6px;">${esc(firstRow.help || firstRow.desc)}</p>
+            <div style="margin-top:16px;font-size:14px;color:var(--text-muted);"><span class="key-cap">OK</span>Change · Click ★ to Pin to Quick</div>
+          ` : '<p style="color:var(--text-secondary);">Focus any setting on the left to see its details and choices.</p>'}
         </div>
       </div>
     `;
@@ -2230,7 +2313,20 @@ export class OwnTVApp {
       el.onclick = () => { this.moreSection = el.getAttribute('data-more-sec'); this.settingsPage = null; this.render(); this.focusDefault(); };
     });
     this.root.querySelectorAll('[data-open-settings]').forEach((el) => {
-      el.onclick = () => { this.settingsPage = el.getAttribute('data-open-settings'); this.render(); this.focusDefault(); };
+      el.onclick = () => { this.settingsPage = el.getAttribute('data-open-settings'); this.focusedSettingKey = null; this.render(); this.focusDefault(); };
+    });
+    this.root.querySelectorAll('[data-setting-row]').forEach((el) => {
+      el.onclick = () => {
+        const key = el.getAttribute('data-setting-row');
+        const row = SETTINGS_ROWS.find((r) => r.key === key);
+        if (row) {
+          this.focusedSettingKey = key;
+          row.trigger(this);
+        }
+      };
+    });
+    this.root.querySelectorAll('[data-pin-setting]').forEach((el) => {
+      el.onclick = () => this.togglePinQuick(el.getAttribute('data-pin-setting'));
     });
     this.root.querySelectorAll('[data-select-playlist]').forEach((el) => {
       el.onclick = () => { this.selectedPlaylistId = el.getAttribute('data-select-playlist'); this.render(); };

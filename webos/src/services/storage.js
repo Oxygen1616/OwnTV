@@ -24,18 +24,36 @@ export const DEFAULT_SETTINGS = {
   theme: 'light', // 'light' | 'dark'
   accent: 'olive',
   appIcon: 'sunflower', // 'sunflower' | 'olive'
+  uiScale: 100, // 90 | 100 | 110
+  showClock: true,
   engine: 'auto', // 'auto' | 'native' | 'hls' | 'mpegts'
+  vodEngine: 'auto', // 'auto' | 'native' | 'hls'
+  autoFallback: true,
   aspectRatio: 'contain', // 'contain' | 'cover' | 'fill'
   livePreview: true,
   okPreviewsFirst: true,
   liveLayout: 'sheet', // 'sheet' (OwnTV default) | 'separate'
+  liveStartsIn: 'list', // 'list' | 'guide'
+  showSportsTab: true,
+  showKeepWatching: true,
+  showHints: true,
+  numberKeysTune: true,
+  swapChKeys: false,
+  playerUpDown: 'channel', // 'channel' | 'controls' | 'off'
   seekStep: 15,
+  resumeEnabled: true,
+  historyLimit: 60,
   cleanChannelNames: false,
+  customStripWords: '',
+  defaultAudioLang: 'System',
+  subtitlesDefault: false,
+  subtitleSize: 'Medium',
   epgOffsetHours: 0,
   epgUrl: '',
   activeSourceId: 'ALL', // 'ALL' or specific sourceId
   askProfileOnStart: false,
-  myTeams: []
+  myTeams: [],
+  pinnedQuick: ['theme', 'engine', 'livePreview', 'aspectRatio', 'liveLayout', 'cleanChannelNames']
 };
 
 export const DEFAULT_PROFILE = {
