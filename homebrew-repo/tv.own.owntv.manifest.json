@@ -9,7 +9,7 @@
   "rootRequired": false,
   "ipkUrl": "https://github.com/Oxygen1616/OwnTV/releases/download/webos-v1.0.0/tv.own.owntv_1.0.0_all.ipk",
   "ipkHash": {
-    "sha256": "40640c8ef015ad3a855863a7d29c5e976681d623d7e07c576411248119b67d3e"
+    "sha256": "b9d96669a020777265d13f5e1d7b4e9e04588e92c40f5b21c372be1eb9d857d0"
   },
-  "ipkSize": 356128
+  "ipkSize": 356178
 }
