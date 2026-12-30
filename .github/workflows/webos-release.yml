@@ -1,15 +1,12 @@
 name: Build & Publish LG webOS IPK
 
 on:
-  push:
-    tags:
-      - 'webos-v*'
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. webos-v1.0.0)'
+        description: 'Release tag (e.g. webos-v1.0.1)'
         required: true
-        default: 'webos-v1.0.0'
+        default: 'webos-v1.0.1'
 
 permissions:
   contents: write

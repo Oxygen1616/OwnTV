@@ -1386,7 +1386,7 @@ export class OwnTVApp {
         </div>
         <h2 style="font-size:24px;margin-bottom:10px;">About OwnTV for LG webOS</h2>
         <p style="color:var(--text-secondary);font-size:16px;line-height:1.6;">
-          App ID: <code>tv.own.owntv</code> · Version: <code>1.0.0</code><br />
+          App ID: <code>tv.own.owntv</code> · Version: <code>1.0.1</code><br />
           License: GNU GPLv3 · Built as the LG webOS companion to <a href="https://github.com/ahXN00/OwnTV" style="color:var(--accent-bright);">OwnTV</a>.<br />
           Runtime: ${esc(navigator.userAgent)}
         </p>

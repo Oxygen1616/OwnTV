@@ -1,12 +1,12 @@
 {
   "name": "owntv-webos",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "description": "OwnTV IPTV Player for LG webOS TVs",
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vite build",
+    "build": "node scripts/build-webos.mjs",
     "preview": "vite preview",
     "package": "npm run build && ares-package dist -o out",
     "repo:update": "node scripts/update-homebrew-repo.mjs"
