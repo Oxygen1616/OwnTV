@@ -1,28 +1,55 @@
 /**
- * OwnTV webOS Persistence Layer
- * - Small metadata (settings, sources list, favorites, history, resume) -> localStorage
- * - Large catalogs (channels, movies, series, EPG programs) -> IndexedDB (no 5MB limit)
+ * OwnTV webOS Persistence Layer (v1.1.0)
+ * - Multi-profile support (each profile has its own favorites, history, resume, accent)
+ * - IndexedDB for large catalogs (channels, movies, series, EPG)
+ * - Channel customizations (renamed / hidden channels)
+ * - Full JSON Backup & Restore
  */
 
-const LS_PREFIX = 'owntv_webos_v1_';
+const LS_PREFIX = 'owntv_webos_v2_';
 const DB_NAME = 'owntv_webos_db';
 const DB_VERSION = 1;
 const STORE_KV = 'kv';
+
+export const AVATAR_PRESETS = [
+  { id: 'gamepad', emoji: '🎮', bg: 'linear-gradient(135deg,#06b6d4,#0284c7)' },
+  { id: 'tv', emoji: '📺', bg: 'linear-gradient(135deg,#84cc16,#4d7c0f)' },
+  { id: 'film', emoji: '🎬', bg: 'linear-gradient(135deg,#f59e0b,#d97706)' },
+  { id: 'star', emoji: '⭐', bg: 'linear-gradient(135deg,#a855f7,#7c3aed)' },
+  { id: 'rocket', emoji: '🚀', bg: 'linear-gradient(135deg,#ef4444,#dc2626)' },
+  { id: 'kids', emoji: '🧸', bg: 'linear-gradient(135deg,#ec4899,#db2777)' }
+];
 
 export const DEFAULT_SETTINGS = {
   accent: 'olive',
   engine: 'auto', // 'auto' | 'native' | 'hls' | 'mpegts'
   aspectRatio: 'contain', // 'contain' | 'cover' | 'fill'
   livePreview: true,
+  okPreviewsFirst: true,
+  liveLayout: 'sheet', // 'sheet' (OwnTV default) | 'separate'
+  seekStep: 15,
+  cleanChannelNames: false,
   epgOffsetHours: 0,
   epgUrl: '',
-  activeSourceId: ''
+  activeSourceId: 'ALL', // 'ALL' or specific sourceId
+  askProfileOnStart: false
+};
+
+export const DEFAULT_PROFILE = {
+  id: 'profile_default',
+  name: 'Owner',
+  avatarId: 'gamepad',
+  kidsMode: false,
+  pin: ''
 };
 
 function readLS(key, fallback) {
   try {
     const raw = localStorage.getItem(LS_PREFIX + key);
-    return raw ? JSON.parse(raw) : fallback;
+    if (raw) return JSON.parse(raw);
+    // Migrate from v1 if present
+    const v1 = localStorage.getItem('owntv_webos_v1_' + key);
+    return v1 ? JSON.parse(v1) : fallback;
   } catch {
     return fallback;
   }
@@ -103,6 +130,20 @@ export const storage = {
     writeLS('settings', settings);
   },
 
+  getProfiles() {
+    const list = readLS('profiles', null);
+    return Array.isArray(list) && list.length ? list : [DEFAULT_PROFILE];
+  },
+  saveProfiles(profiles) {
+    writeLS('profiles', profiles);
+  },
+  getActiveProfileId() {
+    return readLS('active_profile_id', DEFAULT_PROFILE.id);
+  },
+  saveActiveProfileId(id) {
+    writeLS('active_profile_id', id);
+  },
+
   getSources() {
     return readLS('sources', []);
   },
@@ -110,25 +151,32 @@ export const storage = {
     writeLS('sources', sources);
   },
 
-  getFavorites() {
-    return readLS('favorites', []);
+  getFavorites(profileId) {
+    return readLS(`favorites_${profileId}`, profileId === DEFAULT_PROFILE.id ? readLS('favorites', []) : []);
   },
-  saveFavorites(favorites) {
-    writeLS('favorites', favorites);
-  },
-
-  getHistory() {
-    return readLS('history', []);
-  },
-  saveHistory(history) {
-    writeLS('history', history.slice(0, 60));
+  saveFavorites(profileId, favorites) {
+    writeLS(`favorites_${profileId}`, favorites);
   },
 
-  getResumeMap() {
-    return readLS('resume', {});
+  getHistory(profileId) {
+    return readLS(`history_${profileId}`, profileId === DEFAULT_PROFILE.id ? readLS('history', []) : []);
   },
-  saveResumeMap(map) {
-    writeLS('resume', map);
+  saveHistory(profileId, history) {
+    writeLS(`history_${profileId}`, history.slice(0, 80));
+  },
+
+  getResumeMap(profileId) {
+    return readLS(`resume_${profileId}`, profileId === DEFAULT_PROFILE.id ? readLS('resume', {}) : {});
+  },
+  saveResumeMap(profileId, map) {
+    writeLS(`resume_${profileId}`, map);
+  },
+
+  getChannelCustomizations() {
+    return readLS('channel_custom', { renamed: {}, hidden: [] });
+  },
+  saveChannelCustomizations(custom) {
+    writeLS('channel_custom', custom);
   },
 
   async getCatalog(sourceId) {
@@ -148,25 +196,29 @@ export const storage = {
     return idbSet('epg_data', epgData);
   },
 
-  exportBackup() {
+  exportBackup(profileId) {
     return JSON.stringify({
-      version: 1,
+      version: 2,
       exportedAt: new Date().toISOString(),
       settings: this.getSettings(),
+      profiles: this.getProfiles(),
       sources: this.getSources(),
-      favorites: this.getFavorites(),
-      history: this.getHistory(),
-      resume: this.getResumeMap()
+      favorites: this.getFavorites(profileId),
+      history: this.getHistory(profileId),
+      resume: this.getResumeMap(profileId),
+      channelCustom: this.getChannelCustomizations()
     }, null, 2);
   },
 
-  importBackup(jsonText) {
+  importBackup(jsonText, profileId) {
     const data = JSON.parse(jsonText);
     if (data.settings) this.saveSettings({ ...DEFAULT_SETTINGS, ...data.settings });
+    if (Array.isArray(data.profiles) && data.profiles.length) this.saveProfiles(data.profiles);
     if (Array.isArray(data.sources)) this.saveSources(data.sources);
-    if (Array.isArray(data.favorites)) this.saveFavorites(data.favorites);
-    if (Array.isArray(data.history)) this.saveHistory(data.history);
-    if (data.resume && typeof data.resume === 'object') this.saveResumeMap(data.resume);
+    if (Array.isArray(data.favorites)) this.saveFavorites(profileId, data.favorites);
+    if (Array.isArray(data.history)) this.saveHistory(profileId, data.history);
+    if (data.resume && typeof data.resume === 'object') this.saveResumeMap(profileId, data.resume);
+    if (data.channelCustom) this.saveChannelCustomizations(data.channelCustom);
     return data;
   }
 };
