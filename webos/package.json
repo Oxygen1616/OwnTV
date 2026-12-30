@@ -1,6 +1,6 @@
 {
   "name": "owntv-webos",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "private": true,
   "description": "OwnTV IPTV Player for LG webOS TVs",
   "type": "module",
@@ -13,7 +13,8 @@
   },
   "dependencies": {
     "hls.js": "^1.5.18",
-    "mpegts.js": "^1.7.3"
+    "mpegts.js": "^1.7.3",
+    "qrcode": "^1.5.4"
   },
   "devDependencies": {
     "@webosose/ares-cli": "^2.4.0",

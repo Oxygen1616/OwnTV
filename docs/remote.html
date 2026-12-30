@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
+  <title>OwnTV — Send Playlist to LG TV</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: radial-gradient(ellipse at top left, rgba(164, 212, 174, 0.5), transparent 60%), #eef2ef;
+      color: #111813;
+      min-height: 100vh;
+      padding: 20px 16px 40px;
+    }
+    .card {
+      max-width: 460px;
+      margin: 0 auto;
+      background: rgba(255, 255, 255, 0.94);
+      border: 1px solid rgba(18, 28, 22, 0.09);
+      border-radius: 22px;
+      padding: 22px 20px;
+      box-shadow: 0 12px 36px rgba(16, 28, 20, 0.10);
+    }
+    .head { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; }
+    .badge {
+      display: inline-block;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: rgba(29, 111, 60, 0.14);
+      color: #1d6f3c;
+      font-size: 12px;
+      font-weight: 700;
+    }
+    h1 { font-size: 22px; font-weight: 800; }
+    .sub { font-size: 14px; color: #536157; margin-top: 2px; }
+    .tabs { display: flex; gap: 6px; margin: 16px 0; background: #e8ede9; padding: 4px; border-radius: 12px; }
+    .tab {
+      flex: 1;
+      border: none;
+      background: transparent;
+      padding: 9px 6px;
+      border-radius: 9px;
+      font-size: 14px;
+      font-weight: 700;
+      color: #536157;
+      cursor: pointer;
+    }
+    .tab.active { background: #1d6f3c; color: #fff; }
+    .field { margin-bottom: 13px; }
+    label { display: block; font-size: 13px; font-weight: 700; color: #405045; margin-bottom: 5px; }
+    input {
+      width: 100%;
+      padding: 12px 14px;
+      border-radius: 12px;
+      border: 1.5px solid rgba(18, 28, 22, 0.16);
+      font-size: 16px;
+      background: #fff;
+      color: #111813;
+    }
+    input:focus { outline: none; border-color: #1d6f3c; }
+    .btn {
+      width: 100%;
+      padding: 14px;
+      border-radius: 14px;
+      border: none;
+      background: #1d6f3c;
+      color: #fff;
+      font-size: 16px;
+      font-weight: 800;
+      cursor: pointer;
+      margin-top: 6px;
+    }
+    .btn:disabled { opacity: 0.6; }
+    .status {
+      margin-top: 14px;
+      padding: 12px 14px;
+      border-radius: 12px;
+      font-size: 14px;
+      font-weight: 600;
+      display: none;
+    }
+    .status.ok { display: block; background: rgba(29, 111, 60, 0.14); color: #14532d; }
+    .status.err { display: block; background: rgba(239, 68, 68, 0.14); color: #991b1b; }
+    .hidden { display: none; }
+    .note { font-size: 12px; color: #6b7a70; margin-top: 14px; text-align: center; line-height: 1.45; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="head">
+      <div>
+        <h1>OwnTV Remote Setup</h1>
+        <div class="sub">Send playlist details straight to your LG TV</div>
+      </div>
+      <span class="badge" id="pin-badge">PIN: ------</span>
+    </div>
+
+    <div class="tabs">
+      <button class="tab active" id="tab-xtream" onclick="setTab('xtream')">Xtream Codes</button>
+      <button class="tab" id="tab-m3u" onclick="setTab('m3u')">M3U URL</button>
+      <button class="tab" id="tab-epg" onclick="setTab('epg')">EPG XMLTV</button>
+    </div>
+
+    <div id="form-xtream">
+      <div class="field"><label>Playlist Name</label><input id="xt-name" placeholder="My IPTV" /></div>
+      <div class="field"><label>Server URL</label><input id="xt-server" type="url" placeholder="http://line.example.com" autocomplete="off" /></div>
+      <div class="field"><label>Username</label><input id="xt-user" autocomplete="off" autocapitalize="none" placeholder="username" /></div>
+      <div class="field"><label>Password</label><input id="xt-pass" autocomplete="off" autocapitalize="none" placeholder="password" /></div>
+    </div>
+
+    <div id="form-m3u" class="hidden">
+      <div class="field"><label>Playlist Name</label><input id="m3u-name" placeholder="My M3U" /></div>
+      <div class="field"><label>M3U / M3U8 URL</label><input id="m3u-url" type="url" placeholder="https://example.com/playlist.m3u8" autocomplete="off" /></div>
+    </div>
+
+    <div id="form-epg" class="hidden">
+      <div class="field"><label>XMLTV EPG URL (.xml or .xml.gz)</label><input id="epg-url" type="url" placeholder="https://example.com/epg.xml.gz" autocomplete="off" /></div>
+    </div>
+
+    <button class="btn" id="send-btn" onclick="sendToTv()">Send to LG TV</button>
+    <div class="status" id="status"></div>
+    <p class="note">Encrypted with your one-time QR session key before sending. Your credentials are never stored on GitHub.</p>
+  </div>
+
+  <script>
+    var params = new URLSearchParams((location.hash || '').replace(/^#/, ''));
+    var topic = params.get('t') || '';
+    var key = params.get('k') || '';
+    var pin = params.get('pin') || '';
+    var currentTab = 'xtream';
+
+    document.getElementById('pin-badge').textContent = pin ? ('PIN: ' + pin) : 'No TV Session';
+
+    function setTab(t) {
+      currentTab = t;
+      ['xtream', 'm3u', 'epg'].forEach(function (name) {
+        document.getElementById('tab-' + name).classList.toggle('active', name === t);
+        document.getElementById('form-' + name).classList.toggle('hidden', name !== t);
+      });
+    }
+
+    function xorEncryptToBase64(text, secret) {
+      var bytes = new TextEncoder().encode(text);
+      var kbytes = new TextEncoder().encode(secret);
+      var out = new Uint8Array(bytes.length);
+      for (var i = 0; i < bytes.length; i++) {
+        out[i] = bytes[i] ^ kbytes[i % kbytes.length] ^ ((i * 31) & 255);
+      }
+      var bin = '';
+      for (var j = 0; j < out.length; j++) bin += String.fromCharCode(out[j]);
+      return btoa(bin);
+    }
+
+    function showStatus(msg, isErr) {
+      var el = document.getElementById('status');
+      el.textContent = msg;
+      el.className = 'status ' + (isErr ? 'err' : 'ok');
+    }
+
+    async function sendToTv() {
+      if (!topic || !key || !pin) {
+        return showStatus('Invalid QR link. Please re-scan the QR code on your LG TV.', true);
+      }
+      var payload = { pin: pin, kind: currentTab };
+      if (currentTab === 'xtream') {
+        payload.name = document.getElementById('xt-name').value.trim();
+        payload.server = document.getElementById('xt-server').value.trim();
+        payload.username = document.getElementById('xt-user').value.trim();
+        payload.password = document.getElementById('xt-pass').value.trim();
+        if (!payload.server || !payload.username || !payload.password) {
+          return showStatus('Please fill Server URL, Username, and Password.', true);
+        }
+      } else if (currentTab === 'm3u') {
+        payload.name = document.getElementById('m3u-name').value.trim();
+        payload.url = document.getElementById('m3u-url').value.trim();
+        if (!payload.url) return showStatus('Please enter an M3U URL.', true);
+      } else {
+        payload.url = document.getElementById('epg-url').value.trim();
+        if (!payload.url) return showStatus('Please enter an XMLTV EPG URL.', true);
+      }
+
+      var btn = document.getElementById('send-btn');
+      btn.disabled = true;
+      btn.textContent = 'Sending...';
+      try {
+        var cipher = 'OWNTV1:' + xorEncryptToBase64(JSON.stringify(payload), key);
+        var res = await fetch('https://ntfy.sh/' + encodeURIComponent(topic), {
+          method: 'POST',
+          body: cipher
+        });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        showStatus('✓ Sent to your LG TV! Check your TV screen — OwnTV is importing it now.', false);
+      } catch (e) {
+        showStatus('Failed to send: ' + e.message, true);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Send to LG TV';
+      }
+    }
+  </script>
+</body>
+</html>

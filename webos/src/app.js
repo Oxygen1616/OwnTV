@@ -11,6 +11,7 @@ import {
 } from './services/parsers.js';
 import { fetchSportsMatches, SPORTS_LEAGUES } from './services/sports.js';
 import { SETTINGS_ROWS } from './services/settingsSchema.js';
+import { createQrPairingSession, startQrPolling } from './services/qrRemote.js';
 import { VideoEngineController } from './services/player.js';
 import {
   LG_KEYS,
@@ -156,7 +157,8 @@ export class OwnTVApp {
       paused: false
     };
 
-    this.modal = null; // { type: 'exit'|'options'|'rename'|'addProfile'|'sourcePicker'|'programDetails', data }
+    this.modal = null; // { type: 'exit'|'options'|'rename'|'addProfile'|'sourcePicker'|'qrRemote', data }
+    this.stopQrPoll = null;
     this.toastTimer = null;
     this.hudTimer = null;
     this.numBuffer = '';
@@ -873,9 +875,42 @@ export class OwnTVApp {
     if (bgImg && item.logo) { bgImg.src = item.logo; bgImg.style.display = 'block'; }
   }
 
+  async openQrRemote() {
+    this.closeQrPoll();
+    this.showToast('Generating QR pairing code...');
+    try {
+      const session = await createQrPairingSession();
+      this.modal = { type: 'qrRemote', data: { session } };
+      this.render();
+      this.focusDefault();
+      this.stopQrPoll = startQrPolling(session, async (payload) => {
+        this.closeQrPoll();
+        this.modal = null;
+        this.render();
+        this.showToast('Received from phone! Importing...');
+        if (payload.kind === 'xtream') {
+          await this.addXtream(payload.name || 'Xtream IPTV', payload.server, payload.username, payload.password);
+        } else if (payload.kind === 'm3u') {
+          await this.addM3uUrl(payload.name || 'M3U Playlist', payload.url);
+        } else if (payload.kind === 'epg') {
+          await this.refreshEpg(payload.url);
+        }
+      });
+    } catch (err) {
+      this.showToast(`QR error: ${err.message}`, 4500);
+    }
+  }
+
+  closeQrPoll() {
+    if (this.stopQrPoll) {
+      this.stopQrPoll();
+      this.stopQrPoll = null;
+    }
+  }
+
   handleBack() {
     if (this.showProfilePicker) { this.showProfilePicker = false; this.render(); this.focusDefault(); return; }
-    if (this.modal) { this.modal = null; this.render(); this.focusDefault(); return; }
+    if (this.modal) { this.closeQrPoll(); this.modal = null; this.render(); this.focusDefault(); return; }
     if (this.categorySheetOpen) { this.categorySheetOpen = false; this.render(); this.focusDefault(); return; }
     if (this.playerState.open) {
       if (this.playerState.drawer) { this.playerState.drawer = null; this.render(); this.bumpHudAutoHide(); return; }
@@ -1216,8 +1251,9 @@ export class OwnTVApp {
           <h1 class="hero-title">Bring your own IPTV</h1>
           <p class="hero-desc">Add your M3U playlist or Xtream Codes account in Sources &amp; guide, or load open-source test streams to try hardware-accelerated playback right away.</p>
           <div class="hero-actions">
-            <button class="btn btn-primary" data-focusable="true" data-autofocus="true" data-action="goto-add-source" tabindex="0">＋ Add Playlist</button>
-            <button class="btn" data-focusable="true" data-action="load-demo" tabindex="0">▶ Load Open-Source Test Streams</button>
+            <button class="btn btn-primary" data-focusable="true" data-autofocus="true" data-action="open-qr-remote" tabindex="0">📱 Add from Phone (QR)</button>
+            <button class="btn" data-focusable="true" data-action="goto-add-source" tabindex="0">＋ Type on TV</button>
+            <button class="btn" data-focusable="true" data-action="load-demo" tabindex="0">▶ Open-Source Test Streams</button>
           </div>
         </div>
       `;
@@ -1781,7 +1817,7 @@ export class OwnTVApp {
         <div>
           <h1 style="font-size:32px;font-weight:800;margin-bottom:12px;">About OwnTV</h1>
           <p style="color:var(--text-secondary);line-height:1.7;font-size:17px;">
-            <strong>OwnTV for LG webOS</strong> · Version <code>1.4.0</code> · App ID <code>tv.own.owntv</code><br />
+            <strong>OwnTV for LG webOS</strong> · Version <code>1.5.0</code> · App ID <code>tv.own.owntv</code><br />
             Open-source IPTV player inspired by OwnTV Android TV (GPLv3).<br />
             User Agent: <code>${esc(navigator.userAgent)}</code>
           </p>
@@ -1809,7 +1845,7 @@ export class OwnTVApp {
           <button class="more-nav-btn ${this.moreSection === 'backup' ? 'active' : ''}" data-focusable="true" data-more-sec="backup" tabindex="0"><span>💾 Backup &amp; Restore</span></button>
           <div class="more-group-label">APP</div>
           <button class="more-nav-btn ${this.moreSection === 'errors' ? 'active' : ''}" data-focusable="true" data-more-sec="errors" tabindex="0"><span>⚠ Error log</span><span style="opacity:0.6;">${this.playerEngine.errorLogs.length}</span></button>
-          <button class="more-nav-btn ${this.moreSection === 'about' ? 'active' : ''}" data-focusable="true" data-more-sec="about" tabindex="0"><span>ⓘ About</span><span style="opacity:0.6;">1.4.0</span></button>
+          <button class="more-nav-btn ${this.moreSection === 'about' ? 'active' : ''}" data-focusable="true" data-more-sec="about" tabindex="0"><span>ⓘ About</span><span style="opacity:0.6;">1.5.0</span></button>
         </div>
 
         <div style="overflow-y:auto;padding-right:6px;">${rightHtml}</div>
@@ -1854,9 +1890,10 @@ export class OwnTVApp {
       return `
         <div class="master-detail">
           <div>
-            <div style="display:flex;gap:12px;margin-bottom:16px;">
-              <button class="btn btn-primary btn-sm" data-focusable="true" data-autofocus="true" data-action="toggle-add-source" tabindex="0">${this.showAddSourceForm ? '✕ Close Form' : '＋ Add Source'}</button>
-              <button class="btn btn-sm" data-focusable="true" data-action="load-demo" tabindex="0">▶ Open-Source Test Streams</button>
+            <div style="display:flex;gap:12px;margin-bottom:16px;flex-wrap:wrap;">
+              <button class="btn btn-primary btn-sm" data-focusable="true" data-autofocus="true" data-action="open-qr-remote" tabindex="0">📱 Add from Phone (QR)</button>
+              <button class="btn btn-sm" data-focusable="true" data-action="toggle-add-source" tabindex="0">${this.showAddSourceForm ? '✕ Close Form' : '＋ Type on TV'}</button>
+              <button class="btn btn-sm" data-focusable="true" data-action="load-demo" tabindex="0">▶ Test Streams</button>
             </div>
 
             ${this.showAddSourceForm ? `
@@ -2112,6 +2149,34 @@ export class OwnTVApp {
   }
 
   renderModal() {
+    if (this.modal.type === 'qrRemote') {
+      const { session } = this.modal.data;
+      return `
+        <div class="modal-backdrop">
+          <div class="modal-box" style="max-width:740px;">
+            <div style="display:grid;grid-template-columns:280px 1fr;gap:28px;align-items:center;">
+              <div style="background:#ffffff;padding:12px;border-radius:18px;display:flex;align-items:center;justify-content:center;box-shadow:0 12px 30px rgba(0,0,0,0.2);">
+                ${session.svg}
+              </div>
+              <div>
+                <div style="font-size:13px;font-weight:800;letter-spacing:0.1em;color:var(--accent-bright);margin-bottom:6px;">ADD FROM PHONE</div>
+                <h2 style="font-size:28px;margin-bottom:10px;">Scan with your phone</h2>
+                <p style="color:var(--text-secondary);font-size:16px;line-height:1.5;margin-bottom:16px;">
+                  Point your phone camera at the QR code, paste your Xtream Codes, M3U URL, or XMLTV EPG, and tap <strong>Send to LG TV</strong>.
+                </p>
+                <div style="display:inline-flex;align-items:center;gap:12px;padding:10px 18px;border-radius:14px;background:var(--accent-soft);margin-bottom:18px;">
+                  <span style="font-size:14px;color:var(--text-secondary);font-weight:700;">SESSION PIN</span>
+                  <span style="font-size:28px;font-weight:800;letter-spacing:0.12em;color:var(--accent-bright);">${esc(session.pin)}</span>
+                </div>
+                <div style="font-size:14px;color:var(--text-muted);margin-bottom:18px;">● Waiting for phone submission...</div>
+                <button class="btn btn-sm" data-focusable="true" data-autofocus="true" data-modal-action="close" tabindex="0">Cancel</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
     if (this.modal.type === 'exit') {
       return `
         <div class="modal-backdrop">
@@ -2220,6 +2285,7 @@ export class OwnTVApp {
       el.onclick = () => {
         const act = el.getAttribute('data-action');
         if (act === 'open-profile-picker') { this.showProfilePicker = true; this.render(); this.focusDefault(); }
+        else if (act === 'open-qr-remote') { this.openQrRemote(); }
         else if (act === 'open-source-picker') { this.modal = { type: 'sourcePicker' }; this.render(); this.focusDefault(); }
         else if (act === 'resume-last' && this.history[0]) { this.openPlayer(this.history[0]); }
         else if (act === 'goto-add-source') { this.modal = null; this.route = 'more'; this.moreSection = 'settings'; this.settingsPage = 'sources'; this.showAddSourceForm = true; this.render(); this.focusDefault(); }
@@ -2489,7 +2555,7 @@ export class OwnTVApp {
     this.root.querySelectorAll('[data-modal-action]').forEach((el) => {
       el.onclick = () => {
         const act = el.getAttribute('data-modal-action');
-        if (act === 'close') { this.modal = null; this.render(); this.focusDefault(); }
+        if (act === 'close') { this.closeQrPoll(); this.modal = null; this.render(); this.focusDefault(); }
         else if (act === 'exit-app') exitWebOSApp();
         else if (act === 'save-rename' && this.modal?.data?.item) {
           const val = (document.getElementById('rename-input')?.value || '').trim();
