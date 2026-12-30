@@ -3,6 +3,7 @@ import {
   parseM3U,
   fetchM3uSource,
   fetchXtreamSource,
+  fetchXtreamCategoryItems,
   fetchXtreamSeriesEpisodes,
   fetchAndParseXmltv,
   getChannelEpg,
@@ -99,7 +100,8 @@ export class OwnTVApp {
     this.history = [];
     this.resumeMap = {};
 
-    this.catalog = { live: [], movies: [], series: [], updatedAt: 0 };
+    this.catalog = { live: [], movies: [], series: [], liveCategories: [], vodCategories: [], seriesCategories: [], updatedAt: 0 };
+    this.loadedXtreamCats = new Set();
     this.epg = { byChannel: {}, updatedAt: 0 };
 
     this.route = 'home';
@@ -192,29 +194,73 @@ export class OwnTVApp {
 
   async loadActiveCatalog() {
     if (!this.sources.length) {
-      this.catalog = { live: [], movies: [], series: [], updatedAt: 0 };
+      this.catalog = { live: [], movies: [], series: [], liveCategories: [], vodCategories: [], seriesCategories: [], updatedAt: 0 };
+    this.loadedXtreamCats = new Set();
       this.selectedLiveChannel = null;
       return;
     }
 
     const activeId = this.settings.activeSourceId || 'ALL';
+    this.loadedXtreamCats = new Set();
     if (activeId === 'ALL' || !this.sources.some((s) => s.id === activeId)) {
-      const merged = { live: [], movies: [], series: [], updatedAt: 0 };
+      const merged = { live: [], movies: [], series: [], liveCategories: [], vodCategories: [], seriesCategories: [], updatedAt: 0 };
       for (const s of this.sources) {
         const c = await storage.getCatalog(s.id);
         merged.live.push(...(c.live || []));
         merged.movies.push(...(c.movies || []));
         merged.series.push(...(c.series || []));
+        if (Array.isArray(c.liveCategories)) merged.liveCategories.push(...c.liveCategories.map((x) => ({ ...x, sourceId: s.id })));
+        if (Array.isArray(c.vodCategories)) merged.vodCategories.push(...c.vodCategories.map((x) => ({ ...x, sourceId: s.id })));
+        if (Array.isArray(c.seriesCategories)) merged.seriesCategories.push(...c.seriesCategories.map((x) => ({ ...x, sourceId: s.id })));
         merged.updatedAt = Math.max(merged.updatedAt, c.updatedAt || 0);
       }
       this.catalog = merged;
     } else {
-      this.catalog = await storage.getCatalog(activeId);
+      const c = await storage.getCatalog(activeId);
+      this.catalog = {
+        live: c.live || [],
+        movies: c.movies || [],
+        series: c.series || [],
+        liveCategories: (c.liveCategories || []).map((x) => ({ ...x, sourceId: activeId })),
+        vodCategories: (c.vodCategories || []).map((x) => ({ ...x, sourceId: activeId })),
+        seriesCategories: (c.seriesCategories || []).map((x) => ({ ...x, sourceId: activeId })),
+        updatedAt: c.updatedAt || 0
+      };
     }
 
     this.selectedLiveChannel = this.catalog.live[0] || null;
     this.focusedMovie = this.catalog.movies[0] || null;
     this.focusedSeries = this.catalog.series[0] || null;
+  }
+
+  async ensureCategoryLoaded(kind, catName) {
+    if (!catName || catName === 'ALL' || catName === '__FAV__') return;
+    const catList = kind === 'live' ? this.catalog.liveCategories : kind === 'movies' ? this.catalog.vodCategories : this.catalog.seriesCategories;
+    const match = (catList || []).find((c) => c.name === catName);
+    if (!match) return;
+    const cacheKey = `${match.sourceId}_${kind}_${match.id}`;
+    if (this.loadedXtreamCats.has(cacheKey)) return;
+    if (this.catalog[kind].some((it) => it.group === catName && it.sourceId === match.sourceId)) {
+      this.loadedXtreamCats.add(cacheKey);
+      return;
+    }
+    const source = this.sources.find((s) => s.id === match.sourceId);
+    if (!source || source.type !== 'xtream') return;
+    this.showToast(`Loading ${catName}...`, 2200);
+    try {
+      const items = await fetchXtreamCategoryItems(source, kind, match);
+      this.loadedXtreamCats.add(cacheKey);
+      const existingIds = new Set(this.catalog[kind].map((x) => x.id));
+      const fresh = items.filter((x) => !existingIds.has(x.id));
+      this.catalog[kind] = [...fresh, ...this.catalog[kind]].slice(0, 8000);
+      if (kind === 'live' && fresh[0]) this.selectedLiveChannel = fresh[0];
+      if (kind === 'movies' && fresh[0]) this.focusedMovie = fresh[0];
+      if (kind === 'series' && fresh[0]) this.focusedSeries = fresh[0];
+      this.render();
+      this.focusDefault();
+    } catch (err) {
+      this.showToast(`Failed loading ${catName}: ${err.message}`, 4000);
+    }
   }
 
   getDisplayName(item) {
@@ -332,15 +378,21 @@ export class OwnTVApp {
     storage.saveHistory(pid, this.history);
   }
 
-  getCategories(items) {
+  getCategories(items, kind = 'live') {
     const counts = new Map();
     for (const it of items) {
       if (this.isHidden(it.id)) continue;
       const g = it.group || 'General';
       counts.set(g, (counts.get(g) || 0) + 1);
     }
+    const extraCats = kind === 'live' ? this.catalog.liveCategories : kind === 'movies' ? this.catalog.vodCategories : this.catalog.seriesCategories;
+    if (Array.isArray(extraCats)) {
+      for (const c of extraCats) {
+        if (!counts.has(c.name)) counts.set(c.name, '›');
+      }
+    }
     return [
-      { name: 'ALL', label: 'All', count: items.filter((i) => !this.isHidden(i.id)).length },
+      { name: 'ALL', label: 'All (Loaded)', count: items.filter((i) => !this.isHidden(i.id)).length },
       { name: '__FAV__', label: '★ Favorites', count: items.filter((i) => this.isFavorite(i)).length },
       ...Array.from(counts.entries()).map(([name, count]) => ({ name, label: name, count }))
     ];
@@ -869,13 +921,21 @@ export class OwnTVApp {
   }
 
   async addXtream(name, server, username, password) {
-    if (!server.trim() || !username.trim() || !password.trim()) return this.showToast('Fill Server, Username & Password');
+    let srv = (server || '').trim();
+    const usr = (username || '').trim();
+    const pwd = (password || '').trim();
+    if (!srv || !usr || !pwd) return this.showToast('Fill Server, Username & Password');
+    if (!/^https?:\/\//i.test(srv)) srv = 'http://' + srv;
     this.showToast('Connecting to Xtream Codes...');
     try {
       const id = 'src_' + Date.now();
-      const source = { id, type: 'xtream', name: name.trim() || 'Xtream IPTV', server: server.trim(), username: username.trim(), password: password.trim(), counts: {} };
+      const source = { id, type: 'xtream', name: name.trim() || 'Xtream IPTV', server: srv, username: usr, password: pwd, counts: {} };
       const catalog = await fetchXtreamSource(source);
-      source.counts = { live: catalog.live.length, movies: catalog.movies.length, series: catalog.series.length };
+      source.counts = {
+        live: catalog.liveCategories?.length ? `${catalog.liveCategories.length} cats` : catalog.live.length,
+        movies: catalog.vodCategories?.length ? `${catalog.vodCategories.length} cats` : catalog.movies.length,
+        series: catalog.seriesCategories?.length ? `${catalog.seriesCategories.length} cats` : catalog.series.length
+      };
       await storage.saveCatalog(id, catalog);
       this.sources.push(source);
       storage.saveSources(this.sources);
@@ -886,7 +946,7 @@ export class OwnTVApp {
       this.showAddSourceForm = false;
       this.selectedPlaylistId = id;
       this.render();
-      this.showToast(`Connected! ${catalog.live.length} live · ${catalog.movies.length} movies · ${catalog.series.length} series`);
+      this.showToast(`Connected! ${catalog.liveCategories?.length || 0} Live · ${catalog.vodCategories?.length || 0} Movie · ${catalog.seriesCategories?.length || 0} Series categories`, 4500);
     } catch (err) {
       this.showToast(`Xtream error: ${err.message}`, 5000);
     }
@@ -1276,7 +1336,7 @@ export class OwnTVApp {
     const separateCats = this.settings.liveLayout === 'separate' ? `
       <div class="panel">
         <div class="panel-list">
-          ${this.getCategories(this.catalog.live).map((c) => `
+          ${this.getCategories(this.catalog.live, 'live').map((c) => `
             <button class="cat-item ${this.liveCategory === c.name ? 'active' : ''}" data-focusable="true" data-live-cat="${esc(c.name)}" tabindex="0">
               <span class="name">${esc(c.label)}</span><span class="count">${c.count}</span>
             </button>
@@ -1721,7 +1781,7 @@ export class OwnTVApp {
         <div>
           <h1 style="font-size:32px;font-weight:800;margin-bottom:12px;">About OwnTV</h1>
           <p style="color:var(--text-secondary);line-height:1.7;font-size:17px;">
-            <strong>OwnTV for LG webOS</strong> · Version <code>1.3.0</code> · App ID <code>tv.own.owntv</code><br />
+            <strong>OwnTV for LG webOS</strong> · Version <code>1.4.0</code> · App ID <code>tv.own.owntv</code><br />
             Open-source IPTV player inspired by OwnTV Android TV (GPLv3).<br />
             User Agent: <code>${esc(navigator.userAgent)}</code>
           </p>
@@ -1749,7 +1809,7 @@ export class OwnTVApp {
           <button class="more-nav-btn ${this.moreSection === 'backup' ? 'active' : ''}" data-focusable="true" data-more-sec="backup" tabindex="0"><span>💾 Backup &amp; Restore</span></button>
           <div class="more-group-label">APP</div>
           <button class="more-nav-btn ${this.moreSection === 'errors' ? 'active' : ''}" data-focusable="true" data-more-sec="errors" tabindex="0"><span>⚠ Error log</span><span style="opacity:0.6;">${this.playerEngine.errorLogs.length}</span></button>
-          <button class="more-nav-btn ${this.moreSection === 'about' ? 'active' : ''}" data-focusable="true" data-more-sec="about" tabindex="0"><span>ⓘ About</span><span style="opacity:0.6;">1.3.0</span></button>
+          <button class="more-nav-btn ${this.moreSection === 'about' ? 'active' : ''}" data-focusable="true" data-more-sec="about" tabindex="0"><span>ⓘ About</span><span style="opacity:0.6;">1.4.0</span></button>
         </div>
 
         <div style="overflow-y:auto;padding-right:6px;">${rightHtml}</div>
@@ -1916,9 +1976,10 @@ export class OwnTVApp {
   }
 
   renderCategorySheet() {
+    const kind = this.route === 'live' ? 'live' : this.route === 'movies' ? 'movies' : 'series';
     const items = this.route === 'live' ? this.catalog.live : this.route === 'movies' ? this.catalog.movies : this.catalog.series;
     const current = this.route === 'live' ? this.liveCategory : this.route === 'movies' ? this.movieCategory : this.seriesCategory;
-    const cats = this.getCategories(items);
+    const cats = this.getCategories(items, kind);
 
     return `
       <div class="sheet-backdrop">
@@ -2266,16 +2327,24 @@ export class OwnTVApp {
     this.root.querySelectorAll('[data-sheet-cat]').forEach((el) => {
       el.onclick = () => {
         const c = el.getAttribute('data-sheet-cat');
+        const kind = this.route === 'live' ? 'live' : this.route === 'movies' ? 'movies' : 'series';
         if (this.route === 'live') { this.liveCategory = c; this.liveLimit = 120; }
         else if (this.route === 'movies') { this.movieCategory = c; this.movieLimit = 90; }
         else if (this.route === 'series') { this.seriesCategory = c; this.seriesLimit = 90; }
         this.categorySheetOpen = false;
         this.render();
         this.focusDefault();
+        this.ensureCategoryLoaded(kind, c);
       };
     });
     this.root.querySelectorAll('[data-live-cat]').forEach((el) => {
-      el.onclick = () => { this.liveCategory = el.getAttribute('data-live-cat'); this.liveLimit = 120; this.render(); };
+      el.onclick = () => {
+        const c = el.getAttribute('data-live-cat');
+        this.liveCategory = c;
+        this.liveLimit = 120;
+        this.render();
+        this.ensureCategoryLoaded('live', c);
+      };
     });
     this.root.querySelectorAll('[data-live-ch]').forEach((el) => {
       el.onclick = () => {

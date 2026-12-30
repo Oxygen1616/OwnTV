@@ -98,97 +98,124 @@ async function xtreamJson(base, username, password, action, extra = '') {
   return res.json();
 }
 
+/**
+ * Lightweight Xtream connect (TV-memory-safe!):
+ * Only fetches auth + category lists (~50 KB total instead of 60+ MB),
+ * plus the first Live category so Live TV has channels immediately.
+ */
 export async function fetchXtreamSource(source) {
   const base = cleanBaseUrl(source.server);
   const { username, password } = source;
 
-  // Verify auth & fetch categories + streams in parallel
-  const [auth, liveCats, liveStreams, vodCats, vodStreams, seriesCats, seriesList] = await Promise.all([
-    xtreamJson(base, username, password, ''),
-    xtreamJson(base, username, password, 'get_live_categories').catch(() => []),
-    xtreamJson(base, username, password, 'get_live_streams').catch(() => []),
-    xtreamJson(base, username, password, 'get_vod_categories').catch(() => []),
-    xtreamJson(base, username, password, 'get_vod_streams').catch(() => []),
-    xtreamJson(base, username, password, 'get_series_categories').catch(() => []),
-    xtreamJson(base, username, password, 'get_series').catch(() => [])
-  ]);
-
+  const auth = await xtreamJson(base, username, password, '');
   if (auth?.user_info && String(auth.user_info.auth) === '0') {
     throw new Error('Xtream authentication failed (check username/password)');
   }
 
-  const mapCats = (arr) => {
-    const m = {};
-    if (Array.isArray(arr)) {
-      for (const c of arr) m[String(c.category_id)] = c.category_name || 'Uncategorized';
-    }
-    return m;
-  };
+  const [liveCatsRaw, vodCatsRaw, seriesCatsRaw] = await Promise.all([
+    xtreamJson(base, username, password, 'get_live_categories').catch(() => []),
+    xtreamJson(base, username, password, 'get_vod_categories').catch(() => []),
+    xtreamJson(base, username, password, 'get_series_categories').catch(() => [])
+  ]);
 
-  const liveCatMap = mapCats(liveCats);
-  const vodCatMap = mapCats(vodCats);
-  const seriesCatMap = mapCats(seriesCats);
-
-  const live = Array.isArray(liveStreams)
-    ? liveStreams.map((s, idx) => ({
-        id: `${source.id}_live_${s.stream_id}`,
-        sourceId: source.id,
-        kind: 'live',
-        streamId: s.stream_id,
-        number: Number(s.num) || idx + 1,
-        name: s.name || `Channel ${idx + 1}`,
-        tvgId: s.epg_channel_id || '',
-        tvgName: s.name || '',
-        logo: s.stream_icon || '',
-        group: liveCatMap[String(s.category_id)] || 'Live TV',
-        url: `${base}/live/${encodeURIComponent(username)}/${encodeURIComponent(password)}/${s.stream_id}.m3u8`,
-        fallbackTsUrl: `${base}/live/${encodeURIComponent(username)}/${encodeURIComponent(password)}/${s.stream_id}.ts`,
-        catchup: Boolean(Number(s.tv_archive))
-      }))
+  const normCats = (arr) => Array.isArray(arr)
+    ? arr.map((c) => ({ id: String(c.category_id), name: c.category_name || 'Uncategorized' }))
     : [];
 
-  const movies = Array.isArray(vodStreams)
-    ? vodStreams.map((m, idx) => {
-        const ext = m.container_extension || 'mp4';
-        return {
-          id: `${source.id}_movie_${m.stream_id}`,
-          sourceId: source.id,
-          kind: 'movies',
-          streamId: m.stream_id,
-          number: idx + 1,
-          name: m.name || `Movie ${idx + 1}`,
-          logo: m.stream_icon || '',
-          rating: m.rating || '',
-          year: m.year || '',
-          group: vodCatMap[String(m.category_id)] || 'Movies',
-          url: `${base}/movie/${encodeURIComponent(username)}/${encodeURIComponent(password)}/${m.stream_id}.${ext}`
-        };
-      })
-    : [];
+  const liveCategories = normCats(liveCatsRaw);
+  const vodCategories = normCats(vodCatsRaw);
+  const seriesCategories = normCats(seriesCatsRaw);
 
-  const series = Array.isArray(seriesList)
-    ? seriesList.map((s, idx) => ({
-        id: `${source.id}_series_${s.series_id}`,
-        sourceId: source.id,
-        kind: 'series',
-        seriesId: s.series_id,
-        number: idx + 1,
-        name: s.name || `Series ${idx + 1}`,
-        logo: s.cover || '',
-        plot: s.plot || '',
-        rating: s.rating || '',
-        year: s.releaseDate || '',
-        group: seriesCatMap[String(s.category_id)] || 'Series'
-      }))
-    : [];
+  // Preload first category of Live, Movies, and Series so screens are populated immediately
+  const [firstLive, firstMovies, firstSeries] = await Promise.all([
+    liveCategories[0] ? fetchXtreamCategoryItems(source, 'live', liveCategories[0]).catch(() => []) : [],
+    vodCategories[0] ? fetchXtreamCategoryItems(source, 'movies', vodCategories[0]).catch(() => []) : [],
+    seriesCategories[0] ? fetchXtreamCategoryItems(source, 'series', seriesCategories[0]).catch(() => []) : []
+  ]);
 
   return {
-    live,
-    movies,
-    series,
+    onDemand: true,
+    liveCategories,
+    vodCategories,
+    seriesCategories,
+    live: firstLive,
+    movies: firstMovies,
+    series: firstSeries,
+    userInfo: auth?.user_info || {},
     epgUrl: `${base}/xmltv.php?username=${encodeURIComponent(username)}&password=${encodeURIComponent(password)}`,
     updatedAt: Date.now()
   };
+}
+
+/**
+ * Fetch a single Xtream category on demand (50 KB - 500 KB, never OOMs LG TV!)
+ */
+export async function fetchXtreamCategoryItems(source, kind, category) {
+  const base = cleanBaseUrl(source.server);
+  const { username, password } = source;
+  const catId = category.id;
+  const catName = category.name;
+
+  if (kind === 'live') {
+    const rows = await xtreamJson(base, username, password, 'get_live_streams', `&category_id=${encodeURIComponent(catId)}`);
+    return Array.isArray(rows) ? rows.map((s, idx) => ({
+      id: `${source.id}_live_${s.stream_id}`,
+      sourceId: source.id,
+      kind: 'live',
+      streamId: s.stream_id,
+      number: Number(s.num) || idx + 1,
+      name: s.name || `Channel ${idx + 1}`,
+      tvgId: s.epg_channel_id || '',
+      tvgName: s.name || '',
+      logo: s.stream_icon || '',
+      group: catName,
+      categoryId: catId,
+      url: `${base}/live/${encodeURIComponent(username)}/${encodeURIComponent(password)}/${s.stream_id}.m3u8`,
+      fallbackTsUrl: `${base}/live/${encodeURIComponent(username)}/${encodeURIComponent(password)}/${s.stream_id}.ts`,
+      catchup: Boolean(Number(s.tv_archive))
+    })) : [];
+  }
+
+  if (kind === 'movies') {
+    const rows = await xtreamJson(base, username, password, 'get_vod_streams', `&category_id=${encodeURIComponent(catId)}`);
+    return Array.isArray(rows) ? rows.map((m, idx) => {
+      const ext = m.container_extension || 'mp4';
+      return {
+        id: `${source.id}_movie_${m.stream_id}`,
+        sourceId: source.id,
+        kind: 'movies',
+        streamId: m.stream_id,
+        number: idx + 1,
+        name: m.name || `Movie ${idx + 1}`,
+        logo: m.stream_icon || '',
+        rating: m.rating || '',
+        year: m.year || '',
+        group: catName,
+        categoryId: catId,
+        url: `${base}/movie/${encodeURIComponent(username)}/${encodeURIComponent(password)}/${m.stream_id}.${ext}`
+      };
+    }) : [];
+  }
+
+  if (kind === 'series') {
+    const rows = await xtreamJson(base, username, password, 'get_series', `&category_id=${encodeURIComponent(catId)}`);
+    return Array.isArray(rows) ? rows.map((s, idx) => ({
+      id: `${source.id}_series_${s.series_id}`,
+      sourceId: source.id,
+      kind: 'series',
+      seriesId: s.series_id,
+      number: idx + 1,
+      name: s.name || `Series ${idx + 1}`,
+      logo: s.cover || '',
+      plot: s.plot || '',
+      rating: s.rating || '',
+      year: s.releaseDate || '',
+      group: catName,
+      categoryId: catId
+    })) : [];
+  }
+
+  return [];
 }
 
 export async function fetchXtreamSeriesEpisodes(source, seriesId) {
