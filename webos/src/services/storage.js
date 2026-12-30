@@ -21,7 +21,9 @@ export const AVATAR_PRESETS = [
 ];
 
 export const DEFAULT_SETTINGS = {
+  theme: 'light', // 'light' | 'dark'
   accent: 'olive',
+  appIcon: 'sunflower', // 'sunflower' | 'olive'
   engine: 'auto', // 'auto' | 'native' | 'hls' | 'mpegts'
   aspectRatio: 'contain', // 'contain' | 'cover' | 'fill'
   livePreview: true,
@@ -32,7 +34,8 @@ export const DEFAULT_SETTINGS = {
   epgOffsetHours: 0,
   epgUrl: '',
   activeSourceId: 'ALL', // 'ALL' or specific sourceId
-  askProfileOnStart: false
+  askProfileOnStart: false,
+  myTeams: []
 };
 
 export const DEFAULT_PROFILE = {

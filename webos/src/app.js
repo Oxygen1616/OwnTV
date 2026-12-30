@@ -8,6 +8,7 @@ import {
   getChannelEpg,
   buildDemoCatalog
 } from './services/parsers.js';
+import { fetchSportsMatches, SPORTS_LEAGUES } from './services/sports.js';
 import { VideoEngineController } from './services/player.js';
 import {
   LG_KEYS,
@@ -26,11 +27,12 @@ const ACCENTS = [
   { id: 'eggshell', name: 'Eggshell', color: '#e5e5d8' }
 ];
 
-// Exact OwnTV Left Rail items (plus bottom Profile avatar)
+// Exact OwnTV Left Rail items (including Sports Hub + bottom Profile avatar)
 const NAV_ITEMS = [
   { id: 'search', label: 'Search', icon: '<circle cx="11" cy="11" r="7"/><path d="M21 21l-4.35-4.35"/>' },
   { id: 'home', label: 'Home', icon: '<path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20h14V9.5"/>' },
   { id: 'live', label: 'Live TV', icon: '<rect x="2" y="6" width="20" height="13" rx="2"/><path d="M8 21h8"/><path d="M9 3l3 3 3-3"/>' },
+  { id: 'sports', label: 'Sports', icon: '<path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"/><path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"/><path d="M18 2H6v7a6 6 0 0 0 12 0V2z"/>' },
   { id: 'epg', label: 'TV Guide', icon: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18"/><path d="M9 4v16"/>' },
   { id: 'movies', label: 'Movies', icon: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 4v16M17 4v16M3 12h18"/>' },
   { id: 'series', label: 'Series', icon: '<rect x="3" y="6" width="18" height="14" rx="2"/><path d="M7 3h10"/>' },
@@ -38,15 +40,18 @@ const NAV_ITEMS = [
 ];
 
 const SETTINGS_TILES = [
-  { id: 'quick', title: 'Quick', sub: 'The toggles you reach for most', count: 5, icon: '⚡' },
+  { id: 'quick', title: 'Quick', sub: 'The toggles you reach for most', count: 6, icon: '✨' },
   { id: 'profile', title: 'Profile', sub: 'Viewers, kids mode, PIN locks', count: 3, icon: '👤' },
-  { id: 'sources', title: 'Sources & guide', sub: 'Playlists, EPG, clean names', count: 6, icon: '☰' },
-  { id: 'appearance', title: 'Appearance', sub: 'Accent theme & display style', count: 6, icon: '🎨' },
-  { id: 'layout', title: 'Layout', sub: 'Live TV panels, categories sheet', count: 3, icon: '⊞' },
-  { id: 'player', title: 'Player', sub: 'Playback engine & fallback', count: 4, icon: '▶' },
-  { id: 'picture', title: 'Picture', sub: 'Aspect ratio & video fit', count: 3, icon: '⛶' },
-  { id: 'live_settings', title: 'Live TV', sub: 'Preview pane, OK previews first', count: 3, icon: '📺' },
-  { id: 'watching', title: 'Watching', sub: 'Seek step & resume behavior', count: 3, icon: '↺' }
+  { id: 'sources', title: 'Sources & guide', sub: 'Playlists, EPG, clean names', count: 8, icon: '☰' },
+  { id: 'appearance', title: 'Appearance', sub: 'Theme, accent, app icon', count: 9, icon: '🎨' },
+  { id: 'layout', title: 'Layout', sub: 'Navigation, panels, Home, menus', count: 10, icon: '⊞' },
+  { id: 'content', title: 'Content & metadata', sub: 'Categories, clean channel names', count: 4, icon: '🗂' },
+  { id: 'player', title: 'Player', sub: 'Which player, streaming engine', count: 10, icon: '▶' },
+  { id: 'picture', title: 'Picture', sub: 'Aspect ratio, zoom, fit mode', count: 12, icon: '⛶' },
+  { id: 'sound', title: 'Sound & subtitles', sub: 'Audio & subtitle tracks', count: 13, icon: '🎧' },
+  { id: 'live_settings', title: 'Live TV', sub: 'Preview, OK previews first', count: 12, icon: '📺' },
+  { id: 'watching', title: 'Watching & recording', sub: 'Skip, resume, playback step', count: 13, icon: '↺' },
+  { id: 'app_info', title: 'App', sub: 'Diagnostics, webOS info', count: 10, icon: 'ⓘ' }
 ];
 
 function esc(str) {
@@ -127,6 +132,13 @@ export class OwnTVApp {
 
     this.searchQuery = '';
     this.selectedLiveChannel = null;
+    this.heroIndex = 0;
+
+    // Sports Hub state
+    this.sportsTab = 'scores'; // 'scores' | 'leagues'
+    this.sportsFilter = 'ALL'; // 'ALL' | 'MY_TEAMS' | 'Football' | 'Basketball' | 'NFL'
+    this.sportsMatches = [];
+    this.sportsLoading = false;
 
     this.previewEngine = new VideoEngineController();
     this.playerEngine = new VideoEngineController();
@@ -214,6 +226,7 @@ export class OwnTVApp {
   }
 
   applyTheme() {
+    document.body.setAttribute('data-theme', this.settings.theme || 'light');
     document.body.setAttribute('data-accent', this.settings.accent || 'olive');
   }
 
@@ -371,6 +384,36 @@ export class OwnTVApp {
     if ((nextRoute === 'live' || nextRoute === 'epg') && this.settings.livePreview && this.selectedLiveChannel) {
       this.startPreview(this.selectedLiveChannel);
     }
+    if (nextRoute === 'sports' && !this.sportsMatches.length && !this.sportsLoading) {
+      this.loadSports();
+    }
+  }
+
+  async loadSports() {
+    this.sportsLoading = true;
+    this.render();
+    try {
+      this.sportsMatches = await fetchSportsMatches('ALL');
+    } catch {
+      this.sportsMatches = [];
+    }
+    this.sportsLoading = false;
+    if (this.route === 'sports') this.render();
+  }
+
+  toggleFollowTeam(teamName) {
+    const list = Array.isArray(this.settings.myTeams) ? [...this.settings.myTeams] : [];
+    const idx = list.indexOf(teamName);
+    if (idx >= 0) {
+      list.splice(idx, 1);
+      this.showToast(`Unfollowed ${teamName}`);
+    } else {
+      list.push(teamName);
+      this.showToast(`Following ${teamName}`);
+    }
+    this.settings.myTeams = list;
+    storage.saveSettings(this.settings);
+    this.render();
   }
 
   focusDefault() {
@@ -891,7 +934,7 @@ export class OwnTVApp {
       <div class="shell">
         <aside class="nav-rail-wrap">
           <nav class="nav-rail" aria-label="OwnTV navigation">
-            <div class="nav-brand"><img src="./icon.png" alt="OwnTV" /></div>
+            <div class="nav-brand"><img src="${this.settings.appIcon === 'olive' ? './icon.png' : './icon-sunflower.png'}" alt="OwnTV" /></div>
             ${NAV_ITEMS.map((n) => `
               <button class="nav-item ${this.route === n.id ? 'active' : ''}" data-focusable="true" data-nav="${n.id}" tabindex="0" aria-label="${n.label}">
                 <svg viewBox="0 0 24 24">${n.icon}</svg>
@@ -922,8 +965,21 @@ export class OwnTVApp {
     this.startClock();
   }
 
+  getHeroItems() {
+    const pool = [...this.catalog.movies.slice(0, 5), ...this.catalog.series.slice(0, 5), ...this.history.slice(0, 3), ...this.catalog.live.slice(0, 2)];
+    const seen = new Set();
+    return pool.filter((x) => {
+      if (!x || seen.has(x.id)) return false;
+      seen.add(x.id);
+      return true;
+    }).slice(0, 8);
+  }
+
   getBackdropItem() {
-    if (this.route === 'home') return this.history[0] || this.catalog.movies[0] || this.favorites[0] || null;
+    if (this.route === 'home') {
+      const items = this.getHeroItems();
+      return items[this.heroIndex % Math.max(1, items.length)] || null;
+    }
     if (this.route === 'movies') return this.focusedMovie || this.catalog.movies[0] || null;
     if (this.route === 'series') return this.activeSeriesDetail?.series || this.focusedSeries || this.catalog.series[0] || null;
     return null;
@@ -958,6 +1014,14 @@ export class OwnTVApp {
       `;
     } else if (this.route === 'epg') {
       leftHtml = `<div class="page-title">TV Guide</div><span class="page-count">· ${Object.keys(this.epg.byChannel).length} channels with EPG</span>`;
+    } else if (this.route === 'sports') {
+      leftHtml = `
+        <div class="page-title">Sports</div>
+        <div class="sports-tabs">
+          <button class="tool-btn ${this.sportsTab === 'scores' ? 'btn-primary' : ''}" data-focusable="true" data-sports-tab="scores" tabindex="0">☰ Scores</button>
+          <button class="tool-btn ${this.sportsTab === 'leagues' ? 'btn-primary' : ''}" data-focusable="true" data-sports-tab="leagues" tabindex="0">🏆 Leagues</button>
+        </div>
+      `;
     } else if (this.route === 'search') {
       leftHtml = `<div class="page-title">Search</div>`;
     } else if (this.route === 'more') {
@@ -972,8 +1036,8 @@ export class OwnTVApp {
         <div class="topbar-right">
           ${lastWatched ? `
             <button class="top-pill" data-focusable="true" data-action="resume-last" tabindex="0">
-              <span class="play-tri">▶</span>
-              <span style="color:var(--text-secondary);font-size:13px;">Resume</span>
+              <span class="play-tri">${lastWatched.kind === 'live' ? '📺' : '▶'}</span>
+              <span style="color:var(--text-secondary);font-size:13px;">${lastWatched.kind === 'live' ? 'Last channel' : 'Resume'}</span>
               <span class="trunc">${esc(this.getDisplayName(lastWatched))}</span>
             </button>
           ` : ''}
@@ -995,6 +1059,7 @@ export class OwnTVApp {
     switch (this.route) {
       case 'home': return this.renderHome();
       case 'live': return this.renderLive();
+      case 'sports': return this.renderSports();
       case 'epg': return this.renderEpg();
       case 'movies': return this.renderMovies();
       case 'series': return this.activeSeriesDetail ? this.renderSeriesDetail() : this.renderSeries();
@@ -1019,33 +1084,39 @@ export class OwnTVApp {
       `;
     }
 
-    const hero = this.history[0] || this.catalog.movies[0] || this.favorites[0] || this.catalog.live[0];
+    const heroItems = this.getHeroItems();
+    const hero = heroItems[this.heroIndex % Math.max(1, heroItems.length)] || null;
     const favLive = this.favorites.filter((f) => f.kind === 'live');
+    const movieHistory = this.history.filter((h) => h.kind === 'movies');
 
     return `
       <div class="hero-stage">
         <div class="hero-eyebrow">
-          ↗ ${esc(hero?.group || 'IN YOUR PLAYLIST')}
+          ↗ #${(this.heroIndex % Math.max(1, heroItems.length)) + 1} in Your Library · ${esc(hero?.group || 'FEATURED')}
           <span class="hero-pill-tag">IN YOUR PLAYLIST</span>
         </div>
         <h1 class="hero-title">${esc(hero ? this.getDisplayName(hero) : 'OwnTV')}</h1>
         <div class="hero-meta">
           ${hero?.year ? `<span>${esc(hero.year)}</span>` : ''}
-          ${hero?.rating ? `<span style="color:#facc15;">★ ${esc(hero.rating)}</span>` : ''}
+          ${hero?.rating ? `<span style="color:#d97706;">★ ${esc(hero.rating)}</span>` : ''}
           <span>${this.catalog.live.length} Live · ${this.catalog.movies.length} Movies · ${this.catalog.series.length} Series</span>
         </div>
-        <p class="hero-desc">${esc(hero?.plot || 'Resume watching or explore Live TV, TV Guide, Movies, and Series from the left rail.')}</p>
+        <p class="hero-desc">${esc(hero?.plot || 'Resume watching or explore Live TV, Sports, TV Guide, Movies, and Series from the left rail.')}</p>
         <div class="hero-actions">
-          ${hero ? `<button class="btn btn-primary" data-focusable="true" data-autofocus="true" data-play-hero="true" tabindex="0">▶ Play</button>` : ''}
+          ${hero ? `<button class="btn btn-primary" data-focusable="true" data-autofocus="true" data-play-hero="true" tabindex="0">${hero.kind === 'series' ? '▤ Open episodes' : '▶ Play'}</button>` : ''}
           ${hero ? `<button class="btn" data-focusable="true" data-action="fav-hero" tabindex="0">${this.isFavorite(hero) ? '♥ Favorited' : '♡ Favorite'}</button>` : ''}
-          <button class="btn" data-focusable="true" data-nav="live" tabindex="0">📺 Live TV</button>
-          <button class="btn" data-focusable="true" data-nav="epg" tabindex="0">🗓 TV Guide</button>
+          ${heroItems.length > 1 ? `<button class="btn" data-focusable="true" data-action="next-hero" tabindex="0">Next ›</button>` : ''}
         </div>
+        ${heroItems.length > 1 ? `
+          <div class="carousel-dots">
+            ${heroItems.map((_, idx) => `<span class="carousel-dot ${idx === (this.heroIndex % heroItems.length) ? 'active' : ''}"></span>`).join('')}
+          </div>
+        ` : ''}
       </div>
 
       ${this.history.length ? `
         <div class="rail-section">
-          <div class="section-header"><h2 class="section-title">Keep watching</h2></div>
+          <div class="section-header"><h2 class="section-title">Keep watching</h2><span class="section-meta">${this.history.length}</span></div>
           <div class="card-row">
             ${this.history.slice(0, 14).map((item, idx) => {
               const res = this.resumeMap[item.id];
@@ -1064,6 +1135,22 @@ export class OwnTVApp {
                 </button>
               `;
             }).join('')}
+          </div>
+        </div>
+      ` : ''}
+
+      ${movieHistory.length ? `
+        <div class="rail-section">
+          <div class="section-header"><h2 class="section-title">Continue watching movies</h2><span class="section-meta">${movieHistory.length}</span></div>
+          <div class="card-row">
+            ${movieHistory.slice(0, 12).map((m) => `
+              <button class="poster-card" style="width:186px;flex-shrink:0;" data-focusable="true" data-play-movie="${esc(m.id)}" tabindex="0">
+                <div class="poster-img">
+                  ${m.logo ? `<img src="${esc(m.logo)}" alt="" onerror="this.remove()" />` : `<span class="fallback-glyph">${esc((m.name || '?')[0])}</span>`}
+                </div>
+                <div class="poster-title">${esc(this.getDisplayName(m))}</div>
+              </button>
+            `).join('')}
           </div>
         </div>
       ` : ''}
@@ -1186,6 +1273,80 @@ export class OwnTVApp {
           </div>
         </div>
       </div>
+    `;
+  }
+
+  renderSports() {
+    if (this.sportsTab === 'leagues') {
+      return `
+        <div class="settings-grid">
+          ${SPORTS_LEAGUES.map((lg, i) => `
+            <button class="settings-tile" data-focusable="true" ${i === 0 ? 'data-autofocus="true"' : ''} data-sports-filter="${esc(lg.group)}" tabindex="0">
+              <div class="settings-tile-top"><span>🏆 ${esc(lg.group)}</span></div>
+              <div class="settings-tile-title">${esc(lg.name)}</div>
+              <div class="settings-tile-sub">View live scores &amp; upcoming fixtures</div>
+            </button>
+          `).join('')}
+        </div>
+      `;
+    }
+
+    const myTeams = this.settings.myTeams || [];
+    let list = this.sportsMatches;
+    if (this.sportsFilter === 'MY_TEAMS') {
+      list = list.filter((m) => myTeams.includes(m.home.name) || myTeams.includes(m.away.name));
+    } else if (this.sportsFilter !== 'ALL') {
+      list = list.filter((m) => m.group === this.sportsFilter);
+    }
+
+    const liveCount = list.filter((m) => m.state === 'in').length;
+    return `
+      <div style="font-size:15px;color:var(--text-secondary);margin-bottom:14px;">
+        <strong style="color:var(--accent-bright);">Today</strong> · ${liveCount} live · ${list.length} matches · Scores: ESPN
+      </div>
+      <div class="tool-row">
+        ${[
+          { id: 'ALL', label: 'All' },
+          { id: 'MY_TEAMS', label: `☆ My teams (${myTeams.length})` },
+          { id: 'Football', label: '⚽ Football' },
+          { id: 'Basketball', label: '🏀 Basketball' },
+          { id: 'NFL', label: '🏈 NFL' }
+        ].map((f, i) => `
+          <button class="btn btn-sm ${this.sportsFilter === f.id ? 'btn-primary' : ''}" data-focusable="true" ${i === 0 ? 'data-autofocus="true"' : ''} data-sports-filter="${f.id}" tabindex="0">${f.label}</button>
+        `).join('')}
+        <button class="btn btn-sm" data-focusable="true" data-action="refresh-sports" tabindex="0">↻ Refresh</button>
+      </div>
+
+      ${this.sportsLoading ? '<div class="empty-state"><h3>Loading live scores from ESPN...</h3></div>' : !list.length ? `
+        <div class="empty-state"><h3>No matches in this filter</h3><p>Try switching back to All or refreshing scores.</p></div>
+      ` : `
+        <div class="section-header"><h2 class="section-title">${liveCount ? 'Live &amp; Starting soon' : 'Starting soon / Recent'}</h2></div>
+        <div class="sports-card-row">
+          ${list.slice(0, 36).map((m) => `
+            <button class="match-card" data-focusable="true" data-sports-match="${esc(m.home.name)}" tabindex="0">
+              <div class="match-card-head">
+                <span>${esc(m.league)}</span>
+                <span style="${m.state === 'in' ? 'color:#ef4444;font-weight:800;' : ''}">${m.state === 'in' ? '● ' + esc(m.statusText) : fmtTime(new Date(m.date).getTime())}</span>
+              </div>
+              <div class="match-team-row">
+                <div class="match-team-left">
+                  ${m.home.logo ? `<img class="match-crest" src="${esc(m.home.logo)}" alt="" onerror="this.remove()" />` : ''}
+                  <span class="match-team-name">${esc(m.home.name)}</span>
+                </div>
+                ${m.state !== 'pre' ? `<span class="match-score">${esc(m.home.score)}</span>` : ''}
+              </div>
+              <div class="match-team-row">
+                <div class="match-team-left">
+                  ${m.away.logo ? `<img class="match-crest" src="${esc(m.away.logo)}" alt="" onerror="this.remove()" />` : ''}
+                  <span class="match-team-name">${esc(m.away.name)}</span>
+                </div>
+                ${m.state !== 'pre' ? `<span class="match-score">${esc(m.away.score)}</span>` : ''}
+              </div>
+              ${m.venue ? `<div class="match-venue">${esc(m.venue)}</div>` : ''}
+            </button>
+          `).join('')}
+        </div>
+      `}
     `;
   }
 
@@ -1467,7 +1628,7 @@ export class OwnTVApp {
         <div>
           <h1 style="font-size:32px;font-weight:800;margin-bottom:12px;">About OwnTV</h1>
           <p style="color:var(--text-secondary);line-height:1.7;font-size:17px;">
-            <strong>OwnTV for LG webOS</strong> · Version <code>1.1.0</code> · App ID <code>tv.own.owntv</code><br />
+            <strong>OwnTV for LG webOS</strong> · Version <code>1.2.0</code> · App ID <code>tv.own.owntv</code><br />
             Open-source IPTV player inspired by OwnTV Android TV (GPLv3).<br />
             User Agent: <code>${esc(navigator.userAgent)}</code>
           </p>
@@ -1495,7 +1656,7 @@ export class OwnTVApp {
           <button class="more-nav-btn ${this.moreSection === 'backup' ? 'active' : ''}" data-focusable="true" data-more-sec="backup" tabindex="0"><span>💾 Backup &amp; Restore</span></button>
           <div class="more-group-label">APP</div>
           <button class="more-nav-btn ${this.moreSection === 'errors' ? 'active' : ''}" data-focusable="true" data-more-sec="errors" tabindex="0"><span>⚠ Error log</span><span style="opacity:0.6;">${this.playerEngine.errorLogs.length}</span></button>
-          <button class="more-nav-btn ${this.moreSection === 'about' ? 'active' : ''}" data-focusable="true" data-more-sec="about" tabindex="0"><span>ⓘ About</span><span style="opacity:0.6;">1.1.0</span></button>
+          <button class="more-nav-btn ${this.moreSection === 'about' ? 'active' : ''}" data-focusable="true" data-more-sec="about" tabindex="0"><span>ⓘ About</span><span style="opacity:0.6;">1.2.0</span></button>
         </div>
 
         <div style="overflow-y:auto;padding-right:6px;">${rightHtml}</div>
@@ -1610,11 +1771,23 @@ export class OwnTVApp {
 
     if (p === 'appearance') {
       return `
-        <div class="detail-side-card" style="max-width:760px;">
-          <h3 style="font-size:22px;margin-bottom:8px;">Accent Theme</h3>
+        <div class="detail-side-card" style="max-width:820px;">
+          <h3 style="font-size:22px;margin-bottom:8px;">Theme Mode</h3>
+          <div style="display:flex;gap:12px;margin-bottom:20px;">
+            <button class="btn ${this.settings.theme === 'light' ? 'btn-primary' : ''}" data-focusable="true" data-autofocus="true" data-set-theme="light" tabindex="0">☀ Light (Frosted Glass)</button>
+            <button class="btn ${this.settings.theme === 'dark' ? 'btn-primary' : ''}" data-focusable="true" data-set-theme="dark" tabindex="0">🌙 Dark</button>
+          </div>
+
+          <h3 style="font-size:22px;margin-bottom:8px;">App Icon</h3>
+          <div style="display:flex;gap:12px;margin-bottom:20px;">
+            <button class="btn ${this.settings.appIcon !== 'olive' ? 'btn-primary' : ''}" data-focusable="true" data-set-icon="sunflower" tabindex="0">🌻 Sunflower</button>
+            <button class="btn ${this.settings.appIcon === 'olive' ? 'btn-primary' : ''}" data-focusable="true" data-set-icon="olive" tabindex="0">🫒 Olive</button>
+          </div>
+
+          <h3 style="font-size:22px;margin-bottom:8px;">Accent Color</h3>
           <div style="display:flex;gap:12px;flex-wrap:wrap;">
-            ${ACCENTS.map((a, i) => `
-              <button class="btn ${this.settings.accent === a.id ? 'btn-primary' : ''}" data-focusable="true" ${i === 0 ? 'data-autofocus="true"' : ''} data-set-accent="${a.id}" tabindex="0">
+            ${ACCENTS.map((a) => `
+              <button class="btn ${this.settings.accent === a.id ? 'btn-primary' : ''}" data-focusable="true" data-set-accent="${a.id}" tabindex="0">
                 <span style="width:12px;height:12px;border-radius:50%;background:${a.color};display:inline-block;"></span>
                 ${esc(a.name)}
               </button>
@@ -1918,7 +2091,9 @@ export class OwnTVApp {
         else if (act === 'series-load-more') { this.seriesLimit += 90; this.render(); }
         else if (act === 'watch-selected-live' && this.selectedLiveChannel) { this.openPlayer(this.selectedLiveChannel); }
         else if (act === 'options-selected-live' && this.selectedLiveChannel) { this.openItemOptions(this.selectedLiveChannel); }
-        else if (act === 'fav-hero') { const h = this.history[0] || this.catalog.movies[0] || this.favorites[0] || this.catalog.live[0]; if (h) this.toggleFavorite(h); }
+        else if (act === 'fav-hero') { const items = this.getHeroItems(); const h = items[this.heroIndex % Math.max(1, items.length)]; if (h) this.toggleFavorite(h); }
+        else if (act === 'next-hero') { this.heroIndex++; this.render(); }
+        else if (act === 'refresh-sports') { this.loadSports(); }
         else if (act === 'fav-active-series' && this.activeSeriesDetail) { this.toggleFavorite(this.activeSeriesDetail.series); }
         else if (act === 'toggle-ep-sort' && this.activeSeriesDetail) { this.activeSeriesDetail.epSort = this.activeSeriesDetail.epSort === 'asc' ? 'desc' : 'asc'; this.render(); }
         else if (act === 'cycle-live-sort') { const o = ['provider', 'az', 'favorites']; this.liveSort = o[(o.indexOf(this.liveSort) + 1) % o.length]; this.render(); }
@@ -1959,10 +2134,36 @@ export class OwnTVApp {
     const playHero = this.root.querySelector('[data-play-hero]');
     if (playHero) {
       playHero.onclick = () => {
-        const h = this.history[0] || this.catalog.movies[0] || this.favorites[0] || this.catalog.live[0];
-        if (h) this.openPlayer(h);
+        const items = this.getHeroItems();
+        const h = items[this.heroIndex % Math.max(1, items.length)];
+        if (!h) return;
+        if (h.kind === 'series' && !h.url) this.openSeriesDetail(h);
+        else this.openPlayer(h);
       };
     }
+
+    // Sports Hub handlers
+    this.root.querySelectorAll('[data-sports-tab]').forEach((el) => {
+      el.onclick = () => { this.sportsTab = el.getAttribute('data-sports-tab'); this.render(); };
+    });
+    this.root.querySelectorAll('[data-sports-filter]').forEach((el) => {
+      el.onclick = () => { this.sportsTab = 'scores'; this.sportsFilter = el.getAttribute('data-sports-filter'); this.render(); };
+    });
+    this.root.querySelectorAll('[data-sports-match]').forEach((el) => {
+      el.onclick = () => {
+        this.liveCategory = 'ALL';
+        this.liveSearch = 'sport';
+        this.setRoute('live');
+        this.showToast(`Showing sports channels for ${el.getAttribute('data-sports-match')}`);
+      };
+    });
+
+    this.root.querySelectorAll('[data-set-theme]').forEach((el) => {
+      el.onclick = () => { this.settings.theme = el.getAttribute('data-set-theme'); storage.saveSettings(this.settings); this.applyTheme(); this.render(); };
+    });
+    this.root.querySelectorAll('[data-set-icon]').forEach((el) => {
+      el.onclick = () => { this.settings.appIcon = el.getAttribute('data-set-icon'); storage.saveSettings(this.settings); this.render(); };
+    });
     this.root.querySelectorAll('[data-play-history]').forEach((el) => {
       el.onclick = () => { const it = this.history[Number(el.getAttribute('data-play-history'))]; if (it) this.openPlayer(it); };
     });

@@ -74,6 +74,171 @@ body[data-accent="eggshell"] {
   --bg-ambient: radial-gradient(ellipse 64% 52% at 12% 6%, rgba(200, 200, 186, 0.12), transparent 68%);
 }
 
+/* OwnTV Light Theme (matches user's living room Android TV!) */
+body[data-theme="light"] {
+  --bg-base: #eef2ef;
+  --bg-panel: rgba(255, 255, 255, 0.86);
+  --bg-glass: rgba(255, 255, 255, 0.82);
+  --bg-glass-strong: rgba(255, 255, 255, 0.96);
+  --bg-card: rgba(255, 255, 255, 0.78);
+  --bg-card-hover: rgba(255, 255, 255, 0.98);
+  --border-subtle: rgba(18, 28, 22, 0.09);
+  --border-strong: rgba(18, 28, 22, 0.18);
+  --text-primary: #111813;
+  --text-secondary: #536157;
+  --text-muted: #7c8b80;
+  --accent: #1d6f3c;
+  --accent-bright: #196836;
+  --accent-soft: rgba(29, 111, 60, 0.14);
+  --accent-fill-focus: linear-gradient(90deg, rgba(29, 111, 60, 0.18), rgba(29, 111, 60, 0.05));
+  --accent-glow: rgba(29, 111, 60, 0.28);
+  --bg-ambient: radial-gradient(ellipse 58% 50% at 8% 8%, rgba(164, 212, 174, 0.55), transparent 68%),
+                radial-gradient(ellipse 52% 46% at 92% 92%, rgba(206, 218, 232, 0.45), transparent 70%);
+}
+
+body[data-theme="light"] .nav-rail {
+  background: rgba(255, 255, 255, 0.92);
+  border-color: rgba(18, 28, 22, 0.08);
+  box-shadow: 0 14px 40px rgba(16, 28, 20, 0.12);
+}
+
+body[data-theme="light"] .nav-item.active {
+  background: var(--accent);
+  color: #ffffff;
+  border-radius: 50%;
+  box-shadow: 0 0 0 4px rgba(29, 111, 60, 0.22);
+}
+
+body[data-theme="light"] .nav-item:hover,
+body[data-theme="light"] .nav-item.is-focused {
+  background: var(--accent);
+  color: #ffffff;
+  border-radius: 50%;
+}
+
+body[data-theme="light"] .top-pill,
+body[data-theme="light"] .btn,
+body[data-theme="light"] .tool-btn,
+body[data-theme="light"] .media-card,
+body[data-theme="light"] .settings-tile,
+body[data-theme="light"] .list-card-row,
+body[data-theme="light"] .detail-side-card,
+body[data-theme="light"] .more-sidebar,
+body[data-theme="light"] .sheet-drawer,
+body[data-theme="light"] .modal-box {
+  background: rgba(255, 255, 255, 0.88);
+  color: var(--text-primary);
+  box-shadow: 0 6px 22px rgba(16, 28, 20, 0.07);
+}
+
+body[data-theme="light"] .btn-primary {
+  background: var(--accent);
+  color: #ffffff;
+}
+
+body[data-theme="light"] .hero-desc { color: #313d35; }
+body[data-theme="light"] .clock-time { color: #111813; }
+body[data-theme="light"] .tv-input { background: rgba(255, 255, 255, 0.85); color: #111813; }
+body[data-theme="light"] .epg-ch-cell { background: rgba(246, 249, 246, 0.96); }
+body[data-theme="light"] .media-thumb.logo-mode { background: #e8ede9; }
+body[data-theme="light"] .screen-backdrop::after {
+  background:
+    linear-gradient(90deg, var(--bg-base) 20%, rgba(238, 242, 239, 0.72) 52%, rgba(238, 242, 239, 0.12) 100%),
+    linear-gradient(180deg, rgba(238, 242, 239, 0.15) 0%, rgba(238, 242, 239, 0.82) 56%, var(--bg-base) 68%);
+}
+
+/* Carousel Dots (Home.png / live Android TV) */
+.carousel-dots {
+  display: flex;
+  gap: 8px;
+  margin-top: 18px;
+}
+.carousel-dot {
+  width: 26px;
+  height: 4px;
+  border-radius: 3px;
+  background: var(--border-strong);
+  border: none;
+  padding: 0;
+}
+.carousel-dot.active {
+  background: var(--accent);
+  width: 34px;
+}
+
+/* Sports Hub (matches sports.png from live Android TV) */
+.sports-tabs {
+  display: inline-flex;
+  gap: 6px;
+  padding: 5px;
+  border-radius: 16px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+}
+.sports-card-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(330px, 1fr));
+  gap: 16px;
+  padding: 6px 4px 20px;
+}
+.match-card {
+  background: var(--bg-card);
+  border: 1.5px solid var(--border-subtle);
+  border-radius: 18px;
+  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  text-align: left;
+  color: var(--text-primary);
+}
+.match-card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 14px;
+  color: var(--text-secondary);
+  font-weight: 600;
+}
+.match-team-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.match-team-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.match-crest {
+  width: 30px;
+  height: 30px;
+  object-fit: contain;
+  flex-shrink: 0;
+}
+.match-team-name {
+  font-size: 19px;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.match-score {
+  font-size: 22px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+.match-venue {
+  font-size: 13px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-top: 2px;
+}
+
 * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
 
 html, body {

@@ -1,6 +1,6 @@
 {
   "id": "tv.own.owntv",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "vendor": "OwnTV",
   "type": "web",
   "main": "index.html",
